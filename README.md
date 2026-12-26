@@ -1,6 +1,6 @@
-## CodecTweaker 9.5.2-ru
+## CodecTweaker 9.5.3-ru
 
-[Скачать подписанный APK](https://github.com/vogusyan/CodecTweaker/raw/refs/heads/main/dist/CodecTweaker-9.5.2-ru.apk) · [SHA-256](dist/CodecTweaker-9.5.2-ru.apk.sha256) · [Инструкция, изменения и результаты проверок](README.ru.md)
+[Скачать подписанный APK](https://github.com/vogusyan/CodecTweaker/raw/refs/heads/main/dist/CodecTweaker-9.5.3-ru.apk) · [SHA-256](dist/CodecTweaker-9.5.3-ru.apk.sha256) · [Инструкция, изменения и результаты проверок](README.ru.md)
 
 Для LDAC выберите наушники, кодек LDAC, режим «990/909 кбит/с · качество» и включите «Переключать при подключении». Затем переподключите наушники. На Pixel 8 Pro с Android 17 требуется проверка на самом телефоне.
 

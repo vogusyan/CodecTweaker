@@ -102,7 +102,8 @@
     <string name="cdm_unsupported">"设备不支持 CompanionDeviceManager"</string>
     <string name="cdm_start">"发起 CDM 关联: "</string>
     <string name="cdm_ok">"CDM 关联成功: id="</string>
-    <string name="cdm_retry">"CDM 已关联，可试“直接写900”"</string>
+    <string name="cdm_retry">CDM 已关联，请点击“直接读编码器”。</string>
+    <string name="cdm_hint">请检查耳机地址，并在关联期间开启手机定位服务。</string>
     <string name="cdm_failed">"CDM 关联失败: "</string>
     <string name="cdm_error">"CDM 关联异常: "</string>
     <string name="no_cdm">"不支持 CompanionDeviceManager"</string>

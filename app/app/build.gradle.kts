@@ -11,8 +11,8 @@ android {
         applicationId = "com.lhdcprobe"
         minSdk = 26
         targetSdk = 37
-        versionCode = 78
-        versionName = "9.5.2-ru"
+        versionCode = 79
+        versionName = "9.5.3-ru"
     }
 
     buildTypes {

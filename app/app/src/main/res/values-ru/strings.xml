@@ -102,7 +102,8 @@
     <string name="cdm_unsupported">"Устройство не поддерживает CompanionDeviceManager"</string>
     <string name="cdm_start">"Запрос связи через CDM с "</string>
     <string name="cdm_ok">"Связь установлена, ID "</string>
-    <string name="cdm_retry">"Связь CDM установлена. Попробуйте прямую запись 900."</string>
+    <string name="cdm_retry">Связь установлена. Нажмите «Прочитать кодек».</string>
+    <string name="cdm_hint">Проверьте адрес наушников и включите геолокацию на телефоне на время привязки.</string>
     <string name="cdm_failed">"Не удалось установить связь CDM — "</string>
     <string name="cdm_error">"Ошибка CDM — "</string>
     <string name="no_cdm">"CompanionDeviceManager не поддерживается"</string>

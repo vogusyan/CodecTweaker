@@ -304,12 +304,7 @@ public class CodecDirectorActivity extends AppCompatActivity {
             return;
         }
         log(getString(R.string.links) + cdm.getAssociations().size());
-        android.companion.AssociationRequest request =
-                new android.companion.AssociationRequest.Builder()
-                        .addDeviceFilter(new android.companion.BluetoothDeviceFilter.Builder()
-                                .setAddress(device.getAddress())
-                                .build())
-                        .build();
+        android.companion.AssociationRequest request = A2dpTestActivity.requestForDevice(device);
         log(getString(R.string.cdm_start) + device.getAddress() + getString(R.string.confirm_system));
         try {
             cdm.associate(request, new android.companion.CompanionDeviceManager.Callback() {

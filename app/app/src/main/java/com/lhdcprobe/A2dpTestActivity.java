@@ -82,7 +82,12 @@ public class A2dpTestActivity extends AppCompatActivity {
         addressEdit = findViewById(R.id.addr);
         codecTypeEdit = findViewById(R.id.codec_type);
         specific1Edit = findViewById(R.id.specific1);
-        addressEdit.setText("AA:BB:CC:DD:EE:FF");
+        if (savedInstanceState == null) {
+            List<BluetoothDevice> connected = DirectorCore.get(this).connectedDevices();
+            String address = connected.size() == 1
+                    ? connected.get(0).getAddress() : Config.getActiveMac(this);
+            if (address != null) addressEdit.setText(address);
+        }
 
         BluetoothManager bm = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
         adapter = bm != null ? bm.getAdapter() : null;
@@ -437,17 +442,16 @@ public class A2dpTestActivity extends AppCompatActivity {
     private void cdmAssociate() {
         if (!btReady()) return;
         BluetoothDevice device = device();
-        if (device == null) return;
+        if (device == null) {
+            toast(getString(R.string.invalid_address));
+            return;
+        }
         CompanionDeviceManager cdm = (CompanionDeviceManager) getSystemService(Context.COMPANION_DEVICE_SERVICE);
         if (cdm == null) {
             log(getString(R.string.cdm_unsupported));
             return;
         }
-        AssociationRequest request = new AssociationRequest.Builder()
-                .addDeviceFilter(new BluetoothDeviceFilter.Builder()
-                        .setAddress(device.getAddress())
-                        .build())
-                .build();
+        AssociationRequest request = requestForDevice(device);
         log(getString(R.string.cdm_start) + device.getAddress());
         try {
             cdm.associate(request, new CompanionDeviceManager.Callback() {
@@ -470,12 +474,23 @@ public class A2dpTestActivity extends AppCompatActivity {
 
                 @Override
                 public void onFailure(CharSequence error) {
+                    setStatus(getString(R.string.cdm_hint));
                     log(getString(R.string.cdm_failed) + error);
                 }
             }, new Handler(Looper.getMainLooper()));
         } catch (Throwable t) {
             log(getString(R.string.cdm_error) + t);
         }
+    }
+
+    static AssociationRequest requestForDevice(BluetoothDevice device) {
+        // An exact MAC plus single-device mode also searches already bonded devices.
+        return new AssociationRequest.Builder()
+                .setSingleDevice(true)
+                .addDeviceFilter(new BluetoothDeviceFilter.Builder()
+                        .setAddress(device.getAddress())
+                        .build())
+                .build();
     }
 
     private void cdmList() {
