@@ -180,25 +180,23 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:orientation="horizontal">
+                    android:orientation="vertical">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_direct_read"
                         style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minLines="2"
+                        android:minHeight="48dp"
                         android:text="@string/direct_read" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_direct_write"
                         style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
-                        android:minLines="2"
+                        android:layout_marginTop="4dp"
+                        android:minHeight="48dp"
                         android:text="@string/direct_write" />
                 </LinearLayout>
             </LinearLayout>
@@ -229,35 +227,32 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:orientation="horizontal">
+                    android:orientation="vertical">
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_shizuku"
                         style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_weight="1"
-                        android:minLines="2"
+                        android:minHeight="48dp"
                         android:text="@string/shizuku_grant" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_shizuku_read"
                         style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
-                        android:minLines="2"
+                        android:layout_marginTop="4dp"
+                        android:minHeight="48dp"
                         android:text="@string/shizuku_read" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_shizuku_write"
                         style="?attr/materialButtonOutlinedStyle"
-                        android:layout_width="0dp"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginStart="8dp"
-                        android:layout_weight="1"
-                        android:minLines="2"
+                        android:layout_marginTop="4dp"
+                        android:minHeight="48dp"
                         android:text="@string/shizuku_write" />
                 </LinearLayout>
             </LinearLayout>

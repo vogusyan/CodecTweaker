@@ -24,6 +24,15 @@
     <string name="copy_logs">"复制日志"</string>
     <string name="subtitle">"连接耳机后自动恢复高音质编码器"</string>
     <string name="my_devices">"我的耳机"</string>
+    <string name="device_ready">已关联 · 已连接</string>
+    <string name="device_idle">已关联 · 未连接</string>
+    <string name="device_needs_link">需要关联</string>
+    <string name="device_link_offline">需要关联 · 请先连接耳机</string>
+    <string name="device_unknown">暂时无法查询状态</string>
+    <string name="device_linking">等待确认…</string>
+    <string name="link_headset">通过 CDM 关联 %1$s</string>
+    <string name="applying_profile">正在向已连接耳机应用预设…</string>
+    <string name="edit_device_profile">已连接的耳机有单独的预设。请在列表中选择耳机后修改。</string>
     <string name="preset_tip">"点击记忆的耳机可切换到它的预设方案"</string>
     <string name="scan">"扫描选择"</string>
     <string name="manual">"手动输入"</string>
@@ -104,6 +113,11 @@
     <string name="cdm_ok">"CDM 关联成功: id="</string>
     <string name="cdm_retry">CDM 已关联，请点击“直接读编码器”。</string>
     <string name="cdm_hint">请检查耳机地址，并在关联期间开启手机定位服务。</string>
+    <string name="cdm_required">请将当前耳机与此应用关联，并确认 Android 的请求，以便读取编码器。</string>
+    <string name="cdm_still_denied">此耳机已通过 CDM 关联，但系统仍拒绝读取编码器。请重新连接耳机。</string>
+    <string name="cdm_location">请开启手机定位服务，然后返回并再次点击“CDM 关联”。</string>
+    <string name="cdm_location_open">打开设置</string>
+    <string name="codec_read_ok">已读取编码器信息</string>
     <string name="cdm_failed">"CDM 关联失败: "</string>
     <string name="cdm_error">"CDM 关联异常: "</string>
     <string name="no_cdm">"不支持 CompanionDeviceManager"</string>

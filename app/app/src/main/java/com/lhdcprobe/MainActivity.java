@@ -7,6 +7,7 @@ import android.bluetooth.BluetoothDevice;
 import android.bluetooth.BluetoothHeadset;
 import android.bluetooth.BluetoothManager;
 import android.bluetooth.BluetoothProfile;
+import android.companion.CompanionDeviceManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -21,7 +22,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.ArrayAdapter;
 import android.widget.EditText;
-import android.widget.ImageButton;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -77,6 +77,11 @@ public class MainActivity extends AppCompatActivity {
     private TextView liveCodec;
     private TextView liveBitrate;
     private TextView liveSelectable;
+    private View linkConnected;
+    private String linkAddress;
+    private String pendingLink;
+    private DirectorCore.Snapshot deviceSnapshot;
+    private String renderedDevices;
     private MaterialSwitch swAuto;
     private MaterialAutoCompleteTextView spCodec;
     private MaterialAutoCompleteTextView spQuality;
@@ -90,7 +95,6 @@ public class MainActivity extends AppCompatActivity {
         public void run() {
             refreshFixStatus();
             refreshLive();
-            renderRememberedDevices();
             ui.postDelayed(this, 2000);
         }
     };
@@ -122,6 +126,10 @@ public class MainActivity extends AppCompatActivity {
         liveCodec = findViewById(R.id.tv_live_codec);
         liveBitrate = findViewById(R.id.tv_live_bitrate);
         liveSelectable = findViewById(R.id.tv_live_selectable);
+        linkConnected = findViewById(R.id.btn_link_connected);
+        linkConnected.setOnClickListener(v -> {
+            if (Build.VERSION.SDK_INT >= 33 && linkAddress != null) linkConnectedDevice(linkAddress);
+        });
         swAuto = findViewById(R.id.sw_auto);
         spCodec = findViewById(R.id.sp_codec);
         spQuality = findViewById(R.id.sp_quality);
@@ -164,7 +172,7 @@ public class MainActivity extends AppCompatActivity {
             }
             codecDropdownOpen = false;
             updateQualitySpinner();
-            toast(getString(R.string.protocol_label) + Config.display(this, codec));
+            scheduleProfileApply();
         });
         spQuality.setOnItemClickListener((parent, view, position, id) -> {
             if (loadingUi) return;
@@ -177,6 +185,7 @@ public class MainActivity extends AppCompatActivity {
                 Config.setQualityLabel(this, q);
             }
             qualityDropdownOpen = false;
+            scheduleProfileApply();
         });
         setupDropdownToggle(spCodec, tilCodec);
         setupDropdownToggle(spQuality, tilQuality);
@@ -381,55 +390,95 @@ public class MainActivity extends AppCompatActivity {
 
     // ---------- 记忆设备 ----------
 
+    private void scheduleProfileApply() {
+        DirectorCore.get(this).applyConnectedProfile(Config.getActiveMac(this),
+                () -> ui.post(this::refreshLive));
+    }
+
     private void renderRememberedDevices() {
-        rememberedList.removeAllViews();
         List<JSONObject> list = Config.rememberedList(this);
-        SimpleDateFormat fmt = new SimpleDateFormat("MM-dd HH:mm", Locale.US);
-        String activeMac = Config.getActiveMac(this);
-        for (JSONObject o : list) {
-            String name = o.optString("name");
-            String mac = o.optString("mac");
-            long ts = o.optLong("ts");
-            boolean active = mac.equalsIgnoreCase(activeMac);
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-            row.setClickable(true);
-            row.setFocusable(true);
-            row.setPadding(0, 6, 0, 6);
-            if (active) {
-                row.setBackgroundResource(R.drawable.bg_card);
-            }
-            TextView tv = new TextView(this);
-            tv.setText((name.isEmpty() ? getString(R.string.unnamed) : name)
-                    + (active ? getString(R.string.active) : "") + "\n"
-                    + mac + getString(R.string.saved_time) + fmt.format(new Date(ts)));
-            tv.setTextSize(13);
-            tv.setPadding(0, 6, 0, 6);
-            row.setOnClickListener(v -> selectRememberedDevice(mac));
-            ImageButton del = new ImageButton(this);
-            del.setImageResource(R.drawable.ic_close);
-            del.setBackground(null);
-            del.setImageTintList(android.content.res.ColorStateList.valueOf(
-                    getColor(R.color.text_secondary)));
-            del.setContentDescription(getString(R.string.forget_title));
-            del.setPadding((int) (12 * getResources().getDisplayMetrics().density),
-                    (int) (4 * getResources().getDisplayMetrics().density),
-                    (int) (12 * getResources().getDisplayMetrics().density),
-                    (int) (4 * getResources().getDisplayMetrics().density));
-            del.setOnClickListener(v -> confirmRemove(mac));
-            row.addView(tv, new LinearLayout.LayoutParams(
-                    0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-            row.addView(del);
-            rememberedList.addView(row);
+        List<BluetoothDevice> connected = deviceSnapshot == null ? null : deviceSnapshot.connected;
+        Set<String> associated = deviceSnapshot == null ? null : deviceSnapshot.associated;
+        Map<String, BluetoothDevice> online = new LinkedHashMap<>();
+        if (connected != null) {
+            for (BluetoothDevice device : connected) online.put(device.getAddress(), device);
         }
-        if (list.isEmpty()) {
+        String activeMac = Config.getActiveMac(this);
+        String state = list.toString() + "|" + (connected == null ? "?" : online.keySet())
+                + "|" + associated + "|" + activeMac + "|" + pendingLink;
+        if (state.equals(renderedDevices)) return;
+        renderedDevices = state;
+        rememberedList.removeAllViews();
+        for (JSONObject entry : list) {
+            String mac = entry.optString("mac").toUpperCase(Locale.ROOT);
+            renderDevice(mac, entry.optString("name"), entry.optLong("ts"), online.remove(mac),
+                    connected != null, associated, activeMac);
+        }
+        for (BluetoothDevice device : online.values()) {
+            String name;
+            try {
+                name = device.getName();
+            } catch (SecurityException ignored) {
+                name = null;
+            }
+            renderDevice(device.getAddress(), name, 0, device, true, associated, activeMac);
+        }
+        if (rememberedList.getChildCount() == 0) {
             TextView tv = new TextView(this);
             tv.setText(getString(R.string.empty_devices));
             tv.setTextSize(13);
             tv.setPadding(0, 6, 0, 6);
             rememberedList.addView(tv);
         }
+    }
+
+    private void renderDevice(String mac, String name, long savedAt, BluetoothDevice connected,
+                              boolean connectionKnown, Set<String> associated, String activeMac) {
+        View row = getLayoutInflater().inflate(R.layout.item_remembered_device, rememberedList, false);
+        String label = name == null || name.isEmpty() ? getString(R.string.unnamed) : name;
+        boolean active = mac.equalsIgnoreCase(activeMac);
+        TextView title = row.findViewById(R.id.device_title);
+        title.setText(label + (active ? getString(R.string.active) : ""));
+        if (active) row.setBackgroundResource(R.drawable.bg_card);
+        TextView details = row.findViewById(R.id.device_details);
+        details.setText(savedAt == 0 ? mac : mac + getString(R.string.saved_time)
+                + new SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(new Date(savedAt)));
+        row.findViewById(R.id.device_profile).setOnClickListener(v -> {
+            if (savedAt == 0 && connected != null) Config.rememberDevice(this, connected);
+            selectRememberedDevice(mac);
+        });
+        View remove = row.findViewById(R.id.device_remove);
+        remove.setVisibility(savedAt == 0 ? View.INVISIBLE : View.VISIBLE);
+        remove.setOnClickListener(v -> confirmRemove(mac));
+
+        TextView status = row.findViewById(R.id.device_status);
+        boolean needsLink = associated != null && !associated.contains(mac);
+        boolean canLink = needsLink && connected != null && Build.VERSION.SDK_INT >= 33;
+        int text = R.string.device_unknown;
+        int color = R.color.device_idle;
+        if (needsLink) {
+            text = connectionKnown && connected == null
+                    ? R.string.device_link_offline : R.string.device_needs_link;
+            color = R.color.device_attention;
+        } else if (associated != null && connectionKnown) {
+            text = connected == null ? R.string.device_idle : R.string.device_ready;
+            color = connected == null ? R.color.device_idle : R.color.device_ready;
+        }
+        android.graphics.drawable.Drawable dot = getDrawable(R.drawable.device_indicator).mutate();
+        dot.setTint(getColor(color));
+        status.setCompoundDrawablesRelativeWithIntrinsicBounds(dot, null, null, null);
+        status.setText(text);
+        com.google.android.material.button.MaterialButton link = row.findViewById(R.id.device_link);
+        if (canLink) {
+            link.setVisibility(View.VISIBLE);
+            link.setEnabled(pendingLink == null);
+            if (mac.equals(pendingLink)) link.setText(R.string.device_linking);
+            else link.setText(getString(R.string.link_headset, label));
+            link.setOnClickListener(v -> {
+                if (Build.VERSION.SDK_INT >= 33) linkConnectedDevice(mac);
+            });
+        }
+        rememberedList.addView(row);
     }
 
     /** 点击记忆设备：加载其预设；再点一次取消选择，回到全局方案。 */
@@ -757,9 +806,104 @@ public class MainActivity extends AppCompatActivity {
     // ---------- 权限与状态 ----------
 
     /** 实时状态面板：耳机、编码器/采样率/位深、码率模式、自适应时的实际码率探测。 */
+    @androidx.annotation.RequiresApi(33)
+    private void linkConnectedDevice(String mac) {
+        if (pendingLink != null || btAdapter == null) return;
+        CompanionDeviceManager cdm = getSystemService(CompanionDeviceManager.class);
+        if (cdm == null) {
+            toast(getString(R.string.cdm_unsupported));
+            return;
+        }
+        android.location.LocationManager location = getSystemService(android.location.LocationManager.class);
+        if (location != null && !location.isLocationEnabled()) {
+            new MaterialAlertDialogBuilder(this)
+                    .setMessage(R.string.cdm_location)
+                    .setPositiveButton(R.string.cdm_location_open, (dialog, which) ->
+                            startActivity(new Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)))
+                    .setNegativeButton(R.string.cancel, null).show();
+            return;
+        }
+        pendingLink = mac;
+        linkConnected.setEnabled(false);
+        renderRememberedDevices();
+        try {
+            BluetoothDevice device = btAdapter.getRemoteDevice(mac);
+            if (!DirectorCore.get(this).connectedDevices().contains(device)) {
+                finishLink();
+                refreshLive();
+                return;
+            }
+            cdm.associate(A2dpTestActivity.requestForDevice(device), getMainExecutor(),
+                    new CompanionDeviceManager.Callback() {
+                @Override
+                public void onAssociationPending(android.content.IntentSender sender) {
+                    if (isDestroyed() || isFinishing()) return;
+                    try {
+                        startIntentSenderForResult(sender, 101, null, 0, 0, 0);
+                    } catch (android.content.IntentSender.SendIntentException e) {
+                        onFailure(e.getMessage());
+                    }
+                }
+
+                @Override
+                public void onAssociationCreated(android.companion.AssociationInfo info) {
+                    DirectorCore core = DirectorCore.get(getApplicationContext());
+                    core.observeCompanionPresence();
+                    if (info.getDeviceMacAddress() != null
+                            && mac.equalsIgnoreCase(info.getDeviceMacAddress().toString())
+                            && core.connectedDevices().contains(device)) {
+                        core.scheduleAutoFix(mac, null);
+                    }
+                    if (!isDestroyed() && !isFinishing()) {
+                        finishLink();
+                        refreshLive();
+                    }
+                }
+
+                @Override
+                public void onFailure(CharSequence error) {
+                    if (!isDestroyed() && !isFinishing() && mac.equals(pendingLink)) showLinkError(error);
+                }
+            });
+        } catch (RuntimeException e) {
+            showLinkError(e.getMessage());
+        }
+    }
+
+    private void finishLink() {
+        pendingLink = null;
+        linkConnected.setEnabled(true);
+        renderRememberedDevices();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == 101 && resultCode != RESULT_OK && pendingLink != null) {
+            finishLink();
+            refreshLive();
+        }
+    }
+
+    private void showLinkError(CharSequence error) {
+        finishLink();
+        new MaterialAlertDialogBuilder(this).setTitle(R.string.associate)
+                .setMessage(getString(R.string.cdm_hint) + (android.text.TextUtils.isEmpty(error)
+                        ? "" : "\n\n" + error))
+                .setPositiveButton(R.string.ok, null).show();
+    }
+
     private void refreshLive() {
+        if (isDestroyed() || isFinishing()) return;
         DirectorCore.get(this).requestStatus(sn -> ui.post(() -> {
             if (isDestroyed() || isFinishing()) return;
+            deviceSnapshot = sn;
+            renderRememberedDevices();
+            linkAddress = sn.missingAssociation ? sn.mac : null;
+            linkConnected.setVisibility(sn.missingAssociation ? View.VISIBLE : View.GONE);
+            boolean blocked = sn.missingAssociation || sn.deniedWithAssociation;
+            liveBitrate.setVisibility(blocked ? View.GONE : View.VISIBLE);
+            liveSelectable.setVisibility(blocked ? View.GONE : View.VISIBLE);
             if (!sn.error.isEmpty()) {
                 liveName.setText(sn.error);
                 liveCodec.setText(getString(R.string.no_codec));
@@ -768,6 +912,10 @@ public class MainActivity extends AppCompatActivity {
                 return;
             }
             liveName.setText(getString(R.string.device_label) + sn.name + getString(R.string.open_bracket) + sn.mac + getString(R.string.close_bracket));
+            if (blocked) {
+                liveCodec.setText(sn.codec);
+                return;
+            }
             liveCodec.setText(getString(R.string.codec_label) + sn.codec
                     + (sn.rate.isEmpty() ? "" : " · " + sn.rate)
                     + (sn.bits.isEmpty() ? "" : " · " + sn.bits));

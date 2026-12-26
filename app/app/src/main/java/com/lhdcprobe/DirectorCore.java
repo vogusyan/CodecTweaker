@@ -18,8 +18,10 @@ import org.lsposed.hiddenapibypass.HiddenApiBypass;
 import java.text.SimpleDateFormat;
 import java.util.ArrayDeque;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -249,6 +251,11 @@ public final class DirectorCore {
         public String bitrate = "";
         public String adaptive = "";
         public String selectable = "";
+        public boolean missingAssociation;
+        public boolean deniedWithAssociation;
+        // null means the system could not report the state, not an empty list.
+        public List<BluetoothDevice> connected;
+        public Set<String> associated;
         public long ts;
     }
 
@@ -269,6 +276,15 @@ public final class DirectorCore {
     public Snapshot snapshot() {
         Snapshot s = new Snapshot();
         s.ts = System.currentTimeMillis();
+        if (Build.VERSION.SDK_INT >= 33) {
+            try {
+                android.companion.CompanionDeviceManager cdm =
+                        app.getSystemService(android.companion.CompanionDeviceManager.class);
+                if (cdm != null) s.associated = associatedAddresses(cdm);
+            } catch (RuntimeException unavailable) {
+                // A failed query must not prompt a user to re-link their headphones.
+            }
+        }
         if (adapter == null) {
             s.error = app.getString(R.string.bt_unavailable);
             return s;
@@ -278,6 +294,7 @@ public final class DirectorCore {
             return s;
         }
         if (!adapter.isEnabled()) {
+            s.connected = java.util.Collections.emptyList();
             s.error = app.getString(R.string.bt_off);
             return s;
         }
@@ -302,12 +319,26 @@ public final class DirectorCore {
             s.error = app.getString(R.string.a2dp_not_ready);
             return s;
         }
-        List<BluetoothDevice> l = connectedDevices();
+        List<BluetoothDevice> l;
+        try {
+            l = p.getConnectedDevices();
+        } catch (SecurityException revoked) {
+            s.error = app.getString(R.string.permission_denied);
+            return s;
+        }
+        s.connected = l;
         if (l == null || l.isEmpty()) {
             s.error = app.getString(R.string.disconnected);
             return s;
         }
         BluetoothDevice d = l.get(0);
+        String active = Config.getActiveMac(app);
+        for (BluetoothDevice candidate : l) {
+            if (active != null && active.equalsIgnoreCase(candidate.getAddress())) {
+                d = candidate;
+                break;
+            }
+        }
         s.mac = d.getAddress();
         s.name = safeName(d);
         if (Build.VERSION.SDK_INT < 28) return s;
@@ -346,13 +377,24 @@ public final class DirectorCore {
                 }
                 s.selectable = sb.toString();
             }
+            if (!lastCodecErr.isEmpty()) {
+                lastCodecErr = "";
+                log(app.getString(R.string.codec_read_ok));
+            }
         } catch (Throwable t) {
             // 连接信息仍有价值；编码器明细缺失单独提示
             s.codec = app.getString(R.string.read_restricted);
-            if (chain(t).contains("CDM association")) {
-                api.execute(() -> ensureAssociation(s.mac));
-            }
             String ce = chain(t);
+            if (s.associated != null && ce.contains("CDM association")) {
+                s.deniedWithAssociation = s.mac != null
+                        && s.associated.contains(s.mac.toUpperCase(Locale.ROOT));
+                s.missingAssociation = !s.deniedWithAssociation;
+                s.codec = app.getString(s.missingAssociation
+                        ? R.string.cdm_required : R.string.cdm_still_denied);
+                if (s.missingAssociation && ShellExec.available()) {
+                    api.execute(() -> ensureAssociation(s.mac));
+                }
+            }
             if (!ce.equals(lastCodecErr)) {
                 lastCodecErr = ce;
                 log(app.getString(R.string.snapshot_error) + ce);
@@ -470,6 +512,7 @@ public final class DirectorCore {
         synchronized (d.logs) {
             if (d.logs.isEmpty()) return c.getString(R.string.no_records);
             String line = d.logs.peekLast();
+            if (line.contains("CDM association")) return c.getString(R.string.read_restricted);
             if (line.contains("AUTOFIX_OK ")) return c.getString(R.string.auto_verified);
             if (line.contains("AUTOFIX_UNVERIFIED ")) return c.getString(R.string.auto_unverified);
             if (line.contains("AUTOFIX_FAIL:")) return c.getString(R.string.auto_failed);
@@ -790,6 +833,38 @@ public final class DirectorCore {
         return Config.isEnabled(app);
     }
 
+    /** Apply a user edit on the same queue as reconnect writes. */
+    void applyConnectedProfile(String profileMac, Runnable onDone) {
+        if (Build.VERSION.SDK_INT < 33 || !canConnect()) return;
+        api.execute(() -> {
+            try {
+                boolean overridden = false;
+                boolean attempted = false;
+                for (BluetoothDevice device : connectedDevices()) {
+                    String mac = device.getAddress();
+                    if (profileMac != null && !profileMac.equalsIgnoreCase(mac)) continue;
+                    if (profileMac == null && Config.presetCodec(app, mac) != null) {
+                        overridden = true;
+                        continue;
+                    }
+                    if (codecTypeFor(Config.effectiveCodecLabel(app, mac)) == null) continue;
+                    attempted = true;
+                    log(app.getString(R.string.applying_profile));
+                    String[] error = new String[1];
+                    int result = applyWithRetry(mac, error, false);
+                    if (result == 0) log(app.getString(R.string.auto_verified));
+                    else if (result == 2 && "target_not_supported".equals(error[0])) {
+                        log(app.getString(R.string.codec_unsupported));
+                    } else if (result == 3) log(app.getString(R.string.auto_unverified));
+                    else log(app.getString(R.string.auto_failed));
+                }
+                if (overridden && !attempted) log(app.getString(R.string.edit_device_profile));
+            } finally {
+                onDone.run();
+            }
+        });
+    }
+
     // ---------- 写入 ----------
 
     /** HyperOS 实测参数写目标配置：prio=1000000、48k/24bit 窄配置。 */
@@ -841,7 +916,7 @@ public final class DirectorCore {
                 return 2;
             }
             for (int attempt = 1; attempt <= 3; attempt++) {
-                if (automatic && (!isAutoFixEnabled() || !connected(mac))) {
+                if (!connected(mac) || (automatic && !isAutoFixEnabled())) {
                     errOut[0] = "cancelled";
                     return 2;
                 }
@@ -888,6 +963,17 @@ public final class DirectorCore {
      * 新耳机普适接入：无 CDM 关联时经 Shizuku（shell 身份，与 adb 同 uid）静默补建。
      * HyperOS 不给第三方 app 弹关联确认框，shell 是唯一免 root 通路；建好后登记在场监听。
      */
+    @androidx.annotation.RequiresApi(33)
+    private static Set<String> associatedAddresses(android.companion.CompanionDeviceManager cdm) {
+        Set<String> addresses = new HashSet<>();
+        for (android.companion.AssociationInfo info : cdm.getMyAssociations()) {
+            if (info.getDeviceMacAddress() != null) {
+                addresses.add(info.getDeviceMacAddress().toString().toUpperCase(Locale.ROOT));
+            }
+        }
+        return addresses;
+    }
+
     private void ensureAssociation(String mac) {
         if (mac == null || Build.VERSION.SDK_INT < 33) return;
         String m = normalize(mac);
@@ -900,12 +986,7 @@ public final class DirectorCore {
                     (android.companion.CompanionDeviceManager) app.getSystemService(
                             Context.COMPANION_DEVICE_SERVICE);
             if (cdm == null) return;
-            for (android.companion.AssociationInfo a : cdm.getMyAssociations()) {
-                String am = String.valueOf(a.getDeviceMacAddress());
-                if (m.equalsIgnoreCase(am)) {
-                    return; // 已关联
-                }
-            }
+            if (associatedAddresses(cdm).contains(m)) return;
             if (!ShellExec.available()) {
                 long now = SystemClock.elapsedRealtime();
                 Long at = assocRetryAt.get(m);
@@ -918,14 +999,7 @@ public final class DirectorCore {
             }
             String out = ShellExec.exec(
                     "cmd companiondevice associate " + android.os.Process.myUid() / 100000 + " " + app.getPackageName() + " " + m, 8000);
-            boolean ok = false;
-            for (android.companion.AssociationInfo a : cdm.getMyAssociations()) {
-                if (m.equalsIgnoreCase(String.valueOf(a.getDeviceMacAddress()))) {
-                    ok = true;
-                    break;
-                }
-            }
-            if (ok) {
+            if (associatedAddresses(cdm).contains(m)) {
                 observeCompanionPresence();
                 log(app.getString(R.string.observed) + m);
             } else {

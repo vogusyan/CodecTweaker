@@ -408,6 +408,7 @@ public class A2dpTestActivity extends AppCompatActivity {
             return;
         }
         if (status == null) {
+            setStatus(getString(R.string.no_codec));
             log(tag + getString(R.string.no_status));
             return;
         }
@@ -415,6 +416,18 @@ public class A2dpTestActivity extends AppCompatActivity {
         Object cfg = getCfg.invoke(status);
         if (cfg instanceof BluetoothCodecConfig) {
             BluetoothCodecConfig c = (BluetoothCodecConfig) cfg;
+            if (c.getCodecType() == BluetoothCodecConfig.SOURCE_CODEC_TYPE_LDAC) {
+                String mode = Ldac.nominal(c.getCodecSpecific1(), c.getSampleRate());
+                if (mode != null) {
+                    setStatus("LDAC · " + mode + getString(R.string.kbps));
+                } else if (c.getCodecSpecific1() == 0 || c.getCodecSpecific1() == Ldac.ADAPTIVE) {
+                    setStatus("LDAC · " + getString(R.string.adaptive));
+                } else {
+                    setStatus("LDAC");
+                }
+            } else {
+                setStatus(tag + " · codecType=" + c.getCodecType());
+            }
             log(tag + ": codecType=" + c.getCodecType()
                     + " rate=" + c.getSampleRate()
                     + " bits=" + c.getBitsPerSample()

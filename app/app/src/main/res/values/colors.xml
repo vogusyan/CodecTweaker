@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="device_ready">#24995B</color>
+    <color name="device_attention">#E5AA13</color>
+    <color name="device_idle">#94949C</color>
     <color name="brand_primary">#6750A4</color>
     <color name="brand_on_primary">#FFFFFF</color>
     <color name="brand_primary_container">#EADDFF</color>
