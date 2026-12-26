@@ -20,12 +20,21 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        try {
+            rikka.shizuku.Shizuku.addBinderReceivedListenerSticky(() -> {
+                if (rikka.shizuku.Shizuku.checkSelfPermission() == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                    ShellExec.bind(this);
+                }
+            });
+        } catch (Throwable e) {
+            Log.w("LHDCProbe", "Shizuku unavailable", e);
+        }
         // 常驻自动修复：进程启动即武装（A2DP 重连广播 → API 修复）。
         // 无障碍服务在场时进程长期存活；否则活到系统回收为止。
         try {
             DirectorCore.get(this);
         } catch (Throwable t) {
-            Log.e("LHDCProbe", "DirectorCore 初始化失败", t);
+            Log.e("LHDCProbe", getString(R.string.core_failed), t);
         }
     }
 

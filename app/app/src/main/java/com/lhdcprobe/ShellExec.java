@@ -83,7 +83,7 @@ public class ShellExec {
 
     /** 用 uiautomator 导出当前界面 XML。 */
     public static String dumpUi() {
-        return exec("uiautomator dump /sdcard/lhdc_ui.xml >/dev/null 2>&1; cat /sdcard/lhdc_ui.xml", 9000);
+        return exec("uiautomator dump /dev/tty", 9000);
     }
 
     /** 在 XML 里找包含指定文字的节点，返回其中心坐标。 */
@@ -111,6 +111,7 @@ public class ShellExec {
         for (int i = 0; i < 10; i++) {
             int[] c = findCenter(dumpUi(), text);
             if (c != null) return c;
+            if (!exec("dumpsys window | grep -m1 mCurrentFocus", 5000).contains(" com.android.settings/")) return null;
             exec("input swipe 600 2000 600 1400 350", 3000);
         }
         return null;

@@ -76,8 +76,9 @@ public final class DirectorCore {
 
     // 自动修复：统一以 Config.isEnabled（主界面“连接后自动切换”开关）为准，
     // 进程存活期间由本类广播接收器自持，无障碍服务存在则进程常驻。
-    private final java.util.concurrent.atomic.AtomicBoolean fixing =
-            new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.Set<String> fixing = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.Map<String, Long> guardUntil = new java.util.concurrent.ConcurrentHashMap<>();
 
     private DirectorCore(Context app) {
         this.app = app;
@@ -86,10 +87,21 @@ public final class DirectorCore {
         bindProxy();
         registerBtReceiver();
         observeCompanionPresence();
-        log("DirectorCore 初始化 autoFix=" + isAutoFixEnabled());
+        log(app.getString(R.string.initialized) + isAutoFixEnabled());
+    }
+
+    void onPermissionGranted() {
+        if (a2dp == null) bindProxy();
+        observeCompanionPresence();
+    }
+
+    private boolean canConnect() {
+        return Build.VERSION.SDK_INT < 31 || app.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
     }
 
     private void bindProxy() {
+        if (!canConnect()) return;
         if (adapter == null || !adapter.isEnabled()) return;
         adapter.getProfileProxy(app, new BluetoothProfile.ServiceListener() {
             @Override
@@ -97,18 +109,31 @@ public final class DirectorCore {
                 if (profile == BluetoothProfile.A2DP) {
                     a2dp = (BluetoothA2dp) proxy;
                     proxyLatch.countDown();
-                    log("A2DP 代理就绪");
+                    log(app.getString(R.string.proxy_ready));
                 }
             }
 
             @Override
             public void onServiceDisconnected(int profile) {
                 a2dp = null;
-                log("A2DP 代理断开");
+                log(app.getString(R.string.proxy_lost));
                 // 蓝牙进程重启后自动重绑
                 bindProxy();
             }
         }, BluetoothProfile.A2DP);
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    private void checkGuard(String mac, long deadline) {
+        if (!isAutoFixEnabled() || fixing.contains(mac) || SystemClock.elapsedRealtime() >= deadline) return;
+        api.execute(() -> {
+            if (guardUntil.getOrDefault(mac, 0L) != deadline || !isAutoFixEnabled()
+                    || SystemClock.elapsedRealtime() >= deadline || fixing.contains(mac)) return;
+            if (!isAtTarget(mac)) {
+                log(app.getString(R.string.guard));
+                scheduleAutoFix(mac, null);
+            }
+        });
     }
 
     private void registerBtReceiver() {
@@ -126,23 +151,46 @@ public final class DirectorCore {
                 if (BluetoothAdapter.ACTION_STATE_CHANGED.equals(action)) {
                     int st = intent.getIntExtra(BluetoothAdapter.EXTRA_STATE, -1);
                     if (st == BluetoothAdapter.STATE_ON) {
-                        log("蓝牙已开启，重绑 A2DP 代理");
+                        log(app.getString(R.string.bt_on));
                         api.execute(DirectorCore.this::bindProxy);
                     }
                     return;
                 }
-                if (watchMode == MODE_IDLE) return;
+                if (!canConnect()) return;
                 BluetoothDevice d = Build.VERSION.SDK_INT >= 33
                         ? intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE,
                                 BluetoothDevice.class)
                         : intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
-                if (d == null || watchMac == null
-                        || !watchMac.equalsIgnoreCase(d.getAddress())) return;
+                if (d == null) return;
+                String mac = d.getAddress();
+                if (mac == null) return;
+                boolean watching = watchMode != MODE_IDLE && mac.equalsIgnoreCase(watchMac);
+                if (BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED.equals(action)) {
+                    int state = intent.getIntExtra(BluetoothProfile.EXTRA_STATE, -1);
+                    if (state == BluetoothProfile.STATE_CONNECTED) {
+                        Config.rememberDevice(app, d);
+                        long deadline = SystemClock.elapsedRealtime() + 15000;
+                        guardUntil.put(mac, deadline);
+                        if (isAutoFixEnabled() && Build.VERSION.SDK_INT >= 33) {
+                            // Some stacks do not send a broadcast when only the quality changes.
+                            handler.postDelayed(() -> checkGuard(mac, deadline), 5000);
+                            handler.postDelayed(() -> checkGuard(mac, deadline), 12000);
+                        }
+                        if (isAutoFixEnabled()) scheduleAutoFix(mac, null);
+                        else api.execute(() -> ensureAssociation(mac));
+                    } else if (state == BluetoothProfile.STATE_DISCONNECTED) {
+                        guardUntil.remove(mac);
+                    }
+                } else if ("android.bluetooth.a2dp.profile.action.CODEC_CONFIG_CHANGED".equals(action)
+                        && Build.VERSION.SDK_INT >= 33) {
+                    checkGuard(mac, guardUntil.getOrDefault(mac, 0L));
+                }
+                if (!watching) return;
                 long t = SystemClock.elapsedRealtime() - watchStart;
                 if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
                     tAcl = t;
                     tl("ACL_CONNECTED");
-                    if (watchMode == MODE_ACL_WRITE) {
+                    if (watchMode == MODE_ACL_WRITE && Build.VERSION.SDK_INT >= 33) {
                         api.execute(() -> {
                             try {
                                 BluetoothCodecConfig cfg = buildTargetFromConfig(
@@ -161,20 +209,6 @@ public final class DirectorCore {
                     if (state == BluetoothProfile.STATE_CONNECTED) {
                         tA2dp = t;
                         tl("A2DP_CONNECTED");
-                        api.execute(() -> ensureAssociation(d.getAddress()));
-                        guardUntil = SystemClock.elapsedRealtime() + 15000;
-                        if (isAutoFixEnabled()) {
-                            // 让速 250ms：无障碍服务在场时，其触发（带 UI 兜底回调）
-                            // 先占坑；服务不在场时由此处兜底自持
-                            api.execute(() -> {
-                                try {
-                                    Thread.sleep(250);
-                                } catch (InterruptedException ignored) {
-                                    return;
-                                }
-                                scheduleAutoFix(d.getAddress(), null);
-                            });
-                        }
                     } else {
                         tl("A2DP_STATE_" + state);
                     }
@@ -188,13 +222,6 @@ public final class DirectorCore {
                                     "android.bluetooth.a2dp.extra.CODEC_STATUS");
                     tl("CODEC_CHANGED " + (status == null ? "null"
                             : describeStatus(status)));
-                    // 看守窗口：建连后 15s 内编码器被改偏（且不是本类正在修复）→ 纠偏
-                    if (isAutoFixEnabled() && !fixing.get()
-                            && SystemClock.elapsedRealtime() < guardUntil
-                            && !isAtTarget(d.getAddress())) {
-                        log("看守窗口：编码器偏离目标，触发纠正");
-                        scheduleAutoFix(d.getAddress(), null);
-                    }
                 }
             }
         };
@@ -205,7 +232,7 @@ public final class DirectorCore {
                 app.registerReceiver(r, f);
             }
         } catch (Throwable t) {
-            log("注册广播失败: " + t);
+            log(app.getString(R.string.register_error) + t);
         }
     }
 
@@ -233,7 +260,7 @@ public final class DirectorCore {
                 s = snapshot();
             } catch (Throwable t) {
                 s = new Snapshot();
-                s.error = "查询异常: " + t;
+                s.error = app.getString(R.string.query_error) + t;
             }
             cb.accept(s);
         });
@@ -243,11 +270,15 @@ public final class DirectorCore {
         Snapshot s = new Snapshot();
         s.ts = System.currentTimeMillis();
         if (adapter == null) {
-            s.error = "蓝牙不可用";
+            s.error = app.getString(R.string.bt_unavailable);
+            return s;
+        }
+        if (!canConnect()) {
+            s.error = app.getString(R.string.permission_required);
             return s;
         }
         if (!adapter.isEnabled()) {
-            s.error = "蓝牙未开启";
+            s.error = app.getString(R.string.bt_off);
             return s;
         }
         BluetoothA2dp p;
@@ -255,7 +286,7 @@ public final class DirectorCore {
             p = awaitProxy();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            s.error = "查询中断";
+            s.error = app.getString(R.string.query_interrupted);
             return s;
         }
         if (p == null) {
@@ -268,22 +299,27 @@ public final class DirectorCore {
             }
         }
         if (p == null) {
-            s.error = "A2DP 服务未就绪";
+            s.error = app.getString(R.string.a2dp_not_ready);
             return s;
         }
-        List<BluetoothDevice> l = p.getConnectedDevices();
+        List<BluetoothDevice> l = connectedDevices();
         if (l == null || l.isEmpty()) {
-            s.error = "耳机未连接";
+            s.error = app.getString(R.string.disconnected);
             return s;
         }
         BluetoothDevice d = l.get(0);
         s.mac = d.getAddress();
         s.name = safeName(d);
+        if (Build.VERSION.SDK_INT < 28) return s;
         try {
             Object status = HiddenApiBypass.invoke(BluetoothA2dp.class, p,
                     "getCodecStatus", d);
             if (status == null) {
-                s.codec = "未协商";
+                s.codec = app.getString(R.string.negotiating);
+                return s;
+            }
+            if (Build.VERSION.SDK_INT < 33) {
+                s.codec = String.valueOf(status);
                 return s;
             }
             Object cfg = HiddenApiBypass.getDeclaredMethod(status.getClass(),
@@ -293,7 +329,7 @@ public final class DirectorCore {
                 s.codec = codecName(c.getCodecType());
                 s.rate = rateLabel(c.getSampleRate());
                 s.bits = bitsLabel(c.getBitsPerSample());
-                s.bitrate = bitrateLabel(c.getCodecType(), c.getCodecSpecific1());
+                s.bitrate = bitrateLabel(c.getCodecType(), c.getCodecSpecific1(), c.getSampleRate());
                 if (c.getCodecSpecific1() == 0x8004L && s.codec.startsWith("LHDC")) {
                     s.adaptive = probeAdaptiveBitrate();
                 }
@@ -312,20 +348,21 @@ public final class DirectorCore {
             }
         } catch (Throwable t) {
             // 连接信息仍有价值；编码器明细缺失单独提示
-            s.codec = "读取受限（需 CDM 关联）";
+            s.codec = app.getString(R.string.read_restricted);
             if (chain(t).contains("CDM association")) {
                 api.execute(() -> ensureAssociation(s.mac));
             }
             String ce = chain(t);
             if (!ce.equals(lastCodecErr)) {
                 lastCodecErr = ce;
-                log("snapshot 读编码器失败: " + ce);
+                log(app.getString(R.string.snapshot_error) + ce);
             }
         }
         return s;
     }
 
     /** 对象级判断：可选能力列表中是否包含指定编码器类型。 */
+    @androidx.annotation.RequiresApi(33)
     private static boolean selectableContains(Object status, int codecType) {
         try {
             Object list = HiddenApiBypass.getDeclaredMethod(status.getClass(),
@@ -344,6 +381,7 @@ public final class DirectorCore {
     }
 
     /** 可选编码器数量（能力表填充程度探测）。 */
+    @androidx.annotation.RequiresApi(33)
     private static int selectableCount(Object status) {
         try {
             Object list = HiddenApiBypass.getDeclaredMethod(status.getClass(),
@@ -354,48 +392,48 @@ public final class DirectorCore {
         }
     }
 
-    private static String rateLabel(int mask) {
+    private String rateLabel(int mask) {
         StringBuilder sb = new StringBuilder();
         int[][] tab = {{0x1, 44100}, {0x2, 48000}, {0x4, 88200},
                 {0x8, 96000}, {0x10, 176400}, {0x20, 192000}};
         for (int[] e : tab) {
             if ((mask & e[0]) != 0) {
                 if (sb.length() > 0) sb.append(" / ");
-                sb.append(e[1] / 1000).append("kHz");
+                sb.append(java.text.NumberFormat.getNumberInstance(app.getResources().getConfiguration()
+                        .getLocales().get(0)).format(e[1] / 1000.0)).append(app.getString(R.string.khz));
             }
         }
         return sb.length() > 0 ? sb.toString() : "0x" + Integer.toHexString(mask);
     }
 
-    private static String bitsLabel(int mask) {
+    private String bitsLabel(int mask) {
         StringBuilder sb = new StringBuilder();
         int[][] tab = {{0x1, 16}, {0x2, 24}, {0x4, 32}};
         for (int[] e : tab) {
             if ((mask & e[0]) != 0) {
                 if (sb.length() > 0) sb.append(" / ");
-                sb.append(e[1]).append("bit");
+                sb.append(e[1]).append(app.getString(R.string.bit));
             }
         }
         return sb.length() > 0 ? sb.toString() : "0x" + Integer.toHexString(mask);
     }
 
     /** 码率标签：LHDC 用小米编码；固定档直接给值，自适应标记出来。 */
-    static String bitrateLabel(int codecType, long s1) {
+    private String bitrateLabel(int codecType, long s1, int rate) {
         if (codecType == 4) { // LDAC：枚举 1000~1003
-            if (s1 == 1000L) return "990 kbps";
-            if (s1 == 1001L) return "660 kbps";
-            if (s1 == 1002L) return "330 kbps";
-            if (s1 == 1003L) return "自适应";
-            if (s1 == 0L) return "自适应（默认档）";
+            String nominal = Ldac.nominal(s1, rate);
+            if (nominal != null) return nominal + app.getString(R.string.kbps);
+            if (s1 == 1003L) return app.getString(R.string.adaptive);
+            if (s1 == 0L) return app.getString(R.string.adaptive_default);
             return "0x" + Long.toHexString(s1);
         }
         boolean lhdcFamily = codecType == 12 || codecType == 13 || codecType == 19;
         if (!lhdcFamily) return "—"; // 其余协议无码率档概念（s1 为元数据，不展示）
-        if (s1 == 0x8004L) return "自适应";
-        if (s1 == 0x8003L) return "900 kbps";
-        if (s1 == 0x8002L) return "500/560 kbps";
-        if (s1 == 0x8001L) return "400 kbps";
-        if (s1 == 0x8000L) return "256 kbps";
+        if (s1 == 0x8004L) return app.getString(R.string.adaptive);
+        if (s1 == 0x8003L) return "900" + app.getString(R.string.kbps);
+        if (s1 == 0x8002L) return "500/560" + app.getString(R.string.kbps);
+        if (s1 == 0x8001L) return "400" + app.getString(R.string.kbps);
+        if (s1 == 0x8000L) return "256" + app.getString(R.string.kbps);
         return "0x" + Long.toHexString(s1);
     }
 
@@ -405,11 +443,11 @@ public final class DirectorCore {
      */
     private String probeAdaptiveBitrate() {
         if (++liveProbeCounter % LIVE_PROBE_EVERY != 1) return ""; // 本轮跳过
-        if (!ShellExec.available()) return "需 Shizuku 才能探测实际码率";
+        if (!ShellExec.available()) return app.getString(R.string.probe_requires_shizuku);
         try {
-            String out = ShellExec.exec("logcat -d -t 3000", 6000);
+            String out = ShellExec.exec("logcat -d -t 3000 | grep -i lhdc | grep -i kbps | tail -n 20", 6000);
             if (out == null || out.isEmpty() || out.startsWith("ERR")) {
-                return "日志不可读";
+                return app.getString(R.string.unreadable);
             }
             java.util.regex.Matcher m = java.util.regex.Pattern
                     .compile("(?i)lhdc[^\\n]{0,80}?(\\d{3,4})\\s*kbps"
@@ -419,10 +457,10 @@ public final class DirectorCore {
             while (m.find()) {
                 last = m.group(1) != null ? m.group(1) : m.group(2);
             }
-            return last == null ? "日志中暂无码率数据（播放中会更新）"
-                    : "约 " + last + " kbps（日志探测）";
+            return last == null ? app.getString(R.string.no_bitrate_data)
+                    : app.getString(R.string.approx) + last + app.getString(R.string.from_log);
         } catch (Throwable t) {
-            return "探测失败";
+            return app.getString(R.string.probe_error);
         }
     }
 
@@ -430,7 +468,15 @@ public final class DirectorCore {
     public static String lastLog(Context c) {
         DirectorCore d = get(c);
         synchronized (d.logs) {
-            return d.logs.isEmpty() ? "暂无记录" : d.logs.peekLast();
+            if (d.logs.isEmpty()) return c.getString(R.string.no_records);
+            String line = d.logs.peekLast();
+            if (line.contains("AUTOFIX_OK ")) return c.getString(R.string.auto_verified);
+            if (line.contains("AUTOFIX_UNVERIFIED ")) return c.getString(R.string.auto_unverified);
+            if (line.contains("AUTOFIX_FAIL:")) return c.getString(R.string.auto_failed);
+            if (line.contains("AUTOFIX_SKIP target_not_supported")) return c.getString(R.string.codec_unsupported);
+            if (line.contains("AUTOFIX_SKIP a2dp_not_ready")) return c.getString(R.string.a2dp_not_ready);
+            if (line.contains("AUTOFIX_SKIP cancelled")) return c.getString(R.string.cancelled);
+            return line;
         }
     }
 
@@ -451,23 +497,23 @@ public final class DirectorCore {
         switch (cmd) {
             case "help":
                 return "commands:\n"
-                        + " devices                        已连接 A2DP 设备\n"
-                        + " status [mac]                   当前编码器 + 可选列表（一行）\n"
-                        + " live                           实时状态面板同款快照（含自适应探测）\n"
-                        + " write k=v;...                  写偏好（codec,prio,rate,bits,ch,s1,mac）\n"
-                        + " fix [mac]                      按 Config 目标修复（校验-重试）\n"
-                        + " target                         当前配置解析出的目标（type+s1）\n"
-                        + " auto on|off                    自动修复开关=主界面总开关\n"
-                        + " optional status|enable|disable 可选编解码器开关\n"
-                        + " watch arm observe|acl [mac]    预监听（acl=ACL 瞬间写目标）\n"
-                        + " watch stop | watch status      停止/查看时间线\n"
-                        + " log [n]                        最近日志\n"
-                        + " cdm                            CDM 关联状态";
+                        + app.getString(R.string.help_devices)
+                        + app.getString(R.string.help_status)
+                        + app.getString(R.string.help_live)
+                        + app.getString(R.string.help_write)
+                        + app.getString(R.string.help_fix)
+                        + app.getString(R.string.help_target)
+                        + app.getString(R.string.help_auto)
+                        + app.getString(R.string.help_optional)
+                        + app.getString(R.string.help_watch)
+                        + app.getString(R.string.help_stop)
+                        + app.getString(R.string.help_log)
+                        + app.getString(R.string.help_cdm);
 
             case "devices": {
                 BluetoothA2dp p = awaitProxy();
-                if (p == null) return "ERR a2dp_proxy_unavailable (蓝牙未开?)";
-                List<BluetoothDevice> l = p.getConnectedDevices();
+                if (p == null) return app.getString(R.string.proxy_unavailable);
+                List<BluetoothDevice> l = connectedDevices();
                 StringBuilder sb = new StringBuilder("OK connected=" + l.size());
                 for (BluetoothDevice d : l) {
                     sb.append("\n").append(d.getAddress()).append(" ")
@@ -478,15 +524,17 @@ public final class DirectorCore {
 
             case "status":
             case "read": {
+                if (Build.VERSION.SDK_INT < 28) return "ERR requires_api_28";
                 BluetoothDevice d = target(arg);
                 if (d == null) return "ERR no_connected_device";
                 Object status = HiddenApiBypass.invoke(BluetoothA2dp.class,
                         awaitProxy(), "getCodecStatus", d);
-                if (status == null) return "OK disconnected (无编码器状态)";
+                if (status == null) return app.getString(R.string.no_state);
                 return "OK mac=" + d.getAddress() + " " + describeStatus(status);
             }
 
             case "write": {
+                if (Build.VERSION.SDK_INT < 33) return "ERR requires_api_33";
                 java.util.HashMap<String, String> kv = parseKv(arg);
                 int codec = Integer.parseInt(kv.getOrDefault("codec", "13"));
                 int prio = Integer.parseInt(kv.getOrDefault("prio",
@@ -513,19 +561,24 @@ public final class DirectorCore {
 
             case "fix900":
             case "fix": {
+                if (Build.VERSION.SDK_INT < 33) return "ERR requires_api_33";
                 java.util.HashMap<String, String> kv = parseKv(arg);
                 BluetoothDevice d = target(kv.get("mac"));
                 if (d == null) return "ERR no_connected_device";
-                String before = describeOf(d);
+                String before;
+                try { before = describeOf(d); } catch (Exception denied) { before = "unreadable"; }
                 String[] err = new String[1];
-                int r = applyWithRetry(d.getAddress(), err);
-                String after = describeOf(d);
+                int r = applyWithRetry(d.getAddress(), err, false);
+                String after;
+                try { after = describeOf(d); } catch (Exception denied) { after = "unreadable"; }
                 log("CLI fix: " + before + " => " + after);
+                if (r == 3) return "UNVERIFIED " + after;
                 return (r == 0 ? "OK " : (r == 2 ? "SKIP " : "ERR " + err[0] + " "))
                         + before + "\n  => " + after;
             }
 
             case "optional": {
+                if (Build.VERSION.SDK_INT < 28) return "ERR requires_api_28";
                 BluetoothDevice d = target("");
                 if (d == null) return "ERR no_connected_device";
                 String sub = arg.trim();
@@ -564,7 +617,7 @@ public final class DirectorCore {
                         }
                         if (gen == watchGen && watchMode != MODE_IDLE) {
                             watchMode = MODE_IDLE;
-                            log("watch 60s 自动结束");
+                            log(app.getString(R.string.watch_timeout));
                         }
                     }).start();
                     return "OK watch " + mode + " mac=" + watchMac + " (60s)";
@@ -601,6 +654,7 @@ public final class DirectorCore {
 
             case "disc":
             case "conn": {
+                if (Build.VERSION.SDK_INT < 28) return "ERR requires_api_28";
                 java.util.HashMap<String, String> kv = parseKv(arg);
                 BluetoothDevice d = target(kv.get("mac"));
                 if (d == null) return "ERR no_connected_device";
@@ -621,7 +675,7 @@ public final class DirectorCore {
                     Config.setEnabled(app, "on".equals(sub));
                     log("autoFix -> " + ("on".equals(sub)));
                     return "OK auto_fix=" + ("on".equals(sub))
-                            + "（进程存活期间生效；无障碍服务常驻=长期有效）";
+                            + app.getString(R.string.auto_process);
                 }
                 return "OK auto_fix=" + isAutoFixEnabled();
             }
@@ -641,11 +695,12 @@ public final class DirectorCore {
             }
 
             case "target": {
+                if (Build.VERSION.SDK_INT < 33) return "ERR requires_api_33";
                 BluetoothDevice d0 = target("");
                 String mac = d0 == null ? null : d0.getAddress();
                 BluetoothCodecConfig cfg0 = buildTargetFromConfig(mac);
                 if (cfg0 == null) {
-                    return "ERR 目标协议无 API 映射（将走 UI 兜底）: "
+                    return app.getString(R.string.no_mapping)
                             + Config.effectiveCodecLabel(app, mac);
                 }
                 return "OK codec=" + codecName(cfg0.getCodecType())
@@ -664,7 +719,7 @@ public final class DirectorCore {
             }
 
             default:
-                return "ERR unknown_cmd " + cmd + "（help 查看命令）";
+                return "ERR unknown_cmd " + cmd + app.getString(R.string.help_commands);
         }
     }
 
@@ -695,13 +750,7 @@ public final class DirectorCore {
      */
     static Long s1For(String label, String quality) {
         if (label == null) return 0L;
-        if (label.startsWith("LDAC")) {
-            if (quality == null) return 1000L;
-            if (quality.contains("自适应")) return 1003L;
-            if (quality.contains("660")) return 1001L;
-            if (quality.contains("330")) return 1002L;
-            return 1000L; // 990/909
-        }
+        if (label.startsWith("LDAC")) return Ldac.quality(quality, Config.LDAC_QUALITY);
         if (!label.startsWith("LHDC")) return 0L;
         if (quality == null) return 0x8003L;
         if (quality.contains("900")) return 0x8003L;
@@ -713,28 +762,23 @@ public final class DirectorCore {
     }
 
     /** 从 Config（含每设备预设）构造目标配置；无映射返回 null。 */
+    @androidx.annotation.RequiresApi(33)
     private BluetoothCodecConfig buildTargetFromConfig(String mac) {
+        return buildTargetFromConfig(mac, 0);
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    private BluetoothCodecConfig buildTargetFromConfig(String mac, int supportedRates) {
         String codecLabel = Config.effectiveCodecLabel(app, mac);
         Integer type = codecTypeFor(codecLabel);
         if (type == null) return null;
         long s1 = s1For(codecLabel, Config.effectiveQualityLabel(app, mac));
-        // LHDC 用窄配置（48k/24，实测 Settings 同款）；LDAC 用宽掩码，
-        // 让协商保持 96kHz/32bit 满血（LDAC 的码率档与采样率组合挂钩）
-        boolean ldac = type == 4;
-        int rate = ldac
-                ? BluetoothCodecConfig.SAMPLE_RATE_44100
-                | BluetoothCodecConfig.SAMPLE_RATE_48000
-                | BluetoothCodecConfig.SAMPLE_RATE_88200
-                | BluetoothCodecConfig.SAMPLE_RATE_96000
-                : BluetoothCodecConfig.SAMPLE_RATE_48000;
-        int bits = ldac
-                ? BluetoothCodecConfig.BITS_PER_SAMPLE_16
-                | BluetoothCodecConfig.BITS_PER_SAMPLE_24
-                | BluetoothCodecConfig.BITS_PER_SAMPLE_32
-                : BluetoothCodecConfig.BITS_PER_SAMPLE_24;
+        boolean ldac = type == BluetoothCodecConfig.SOURCE_CODEC_TYPE_LDAC;
+        int rate = ldac ? Ldac.preferredRates(s1, supportedRates) : BluetoothCodecConfig.SAMPLE_RATE_48000;
+        int bits = ldac ? BluetoothCodecConfig.BITS_PER_SAMPLE_NONE : BluetoothCodecConfig.BITS_PER_SAMPLE_24;
         return new BluetoothCodecConfig.Builder()
                 .setCodecType(type)
-                .setCodecPriority(HYPEROS_PRIO_HIGHEST)
+                .setCodecPriority(BluetoothCodecConfig.CODEC_PRIORITY_HIGHEST)
                 .setSampleRate(rate)
                 .setBitsPerSample(bits)
                 .setChannelMode(BluetoothCodecConfig.CHANNEL_MODE_STEREO)
@@ -749,6 +793,7 @@ public final class DirectorCore {
     // ---------- 写入 ----------
 
     /** HyperOS 实测参数写目标配置：prio=1000000、48k/24bit 窄配置。 */
+    @androidx.annotation.RequiresApi(33)
     private void writeTarget(String mac, BluetoothCodecConfig cfg) throws Exception {
         BluetoothDevice d = target(mac);
         if (d == null) return;
@@ -756,12 +801,9 @@ public final class DirectorCore {
                 "setCodecConfigPreference", d, cfg);
     }
 
-    /**
-     * 校验-重试闭环：写入 → 读回校验（编码器 + 码率）→ 不符则重写。
-     * 码率回落（切编码器后 s1 常变回自适应）正是靠第二笔校正的。
-     * 返回是否最终达标；无法读回（无 CDM）时视为成功。
-     */
-    private int applyWithRetry(String mac, String[] errOut) {
+    // 0 verified, 1 failed, 2 unsupported, 3 submitted but unreadable.
+    @androidx.annotation.RequiresApi(33)
+    private int applyWithRetry(String mac, String[] errOut, boolean automatic) {
         try {
             BluetoothCodecConfig cfg = buildTargetFromConfig(mac);
             if (cfg == null) {
@@ -780,22 +822,29 @@ public final class DirectorCore {
                     Object st = HiddenApiBypass.invoke(BluetoothA2dp.class,
                             awaitProxy(), "getCodecStatus", pre);
                     supported = st != null && selectableContains(st, cfg.getCodecType());
+                    if (supported && cfg.getCodecType() == BluetoothCodecConfig.SOURCE_CODEC_TYPE_LDAC) {
+                        cfg = buildTargetFromConfig(mac, ldacRates(st));
+                    }
                     if (!supported && probe < 3) {
                         Thread.sleep(800);
                     }
                 } catch (Throwable preErr) {
-                    log("能力预检读取失败（继续尝试写入）: " + chain(preErr));
+                    log(app.getString(R.string.capability_error) + chain(preErr));
                     supported = true; // 读不到就不预检，直接写
                     break;
                 }
             }
             if (!supported) {
                 if (errOut != null) errOut[0] = "target_not_supported";
-                log("目标 " + codecName(cfg.getCodecType())
-                        + " 不在耳机能力表（重查后仍缺），跳过修复");
+                log(app.getString(R.string.target) + codecName(cfg.getCodecType())
+                        + app.getString(R.string.unsupported));
                 return 2;
             }
             for (int attempt = 1; attempt <= 3; attempt++) {
+                if (automatic && (!isAutoFixEnabled() || !connected(mac))) {
+                    errOut[0] = "cancelled";
+                    return 2;
+                }
                 writeTarget(mac, cfg);
                 Thread.sleep(1000);
                 BluetoothDevice d = target(mac);
@@ -803,24 +852,22 @@ public final class DirectorCore {
                     if (errOut != null) errOut[0] = "device_gone";
                     return 1;
                 }
-                String st;
+                BluetoothCodecConfig actual;
                 try {
-                    st = describeOf(d);
+                    actual = readConfig(d);
                 } catch (Throwable readErr) {
-                    // 无 CDM 关联等读权限缺失：写已发出，无法校验，按成功处理
-                    log("读回失败（不校验）: " + chain(readErr));
+                    log(app.getString(R.string.verify_error) + chain(readErr));
+                    errOut[0] = "unverified";
+                    return 3;
+                }
+                boolean codecOk = actual != null && actual.getCodecType() == cfg.getCodecType();
+                String st = String.valueOf(actual);
+                if (matches(cfg, actual)) {
+                    log(app.getString(R.string.attempt) + attempt + app.getString(R.string.verified) + st);
                     return 0;
                 }
-                String wantCodec = codecName(cfg.getCodecType());
-                boolean codecOk = st.contains("codec=" + wantCodec + " ");
-                boolean s1Ok = st.contains("s1=0x"
-                        + Long.toHexString(cfg.getCodecSpecific1()));
-                if (codecOk && s1Ok) {
-                    log("apply 第" + attempt + "笔达标: " + st);
-                    return 0;
-                }
-                log("apply 第" + attempt + "笔未达标"
-                        + (codecOk ? "（仅码率）" : "（编码器）") + ": " + st);
+                log(app.getString(R.string.attempt) + attempt + app.getString(R.string.not_verified)
+                        + (codecOk ? app.getString(R.string.bitrate_only) : app.getString(R.string.codec_only)) + ": " + st);
             }
             if (errOut != null) errOut[0] = "verify_failed_after_3";
             return 1;
@@ -864,13 +911,13 @@ public final class DirectorCore {
                 Long at = assocRetryAt.get(m);
                 if (at == null || now - at > 30000) {
                     assocRetryAt.put(m, now);
-                    log("新耳机 " + m + " 无 CDM 关联且 Shizuku 不可用（读取/唤醒将受限，"
-                            + "修复写入不受影响；Shizuku 可用后将自动补关联）");
+                    log(app.getString(R.string.new_device) + m + app.getString(R.string.no_association)
+                            + app.getString(R.string.will_associate));
                 }
                 return;
             }
             String out = ShellExec.exec(
-                    "cmd companiondevice associate 0 " + app.getPackageName() + " " + m, 8000);
+                    "cmd companiondevice associate " + android.os.Process.myUid() / 100000 + " " + app.getPackageName() + " " + m, 8000);
             boolean ok = false;
             for (android.companion.AssociationInfo a : cdm.getMyAssociations()) {
                 if (m.equalsIgnoreCase(String.valueOf(a.getDeviceMacAddress()))) {
@@ -879,16 +926,16 @@ public final class DirectorCore {
                 }
             }
             if (ok) {
-                cdm.startObservingDevicePresence(m);
-                log("新耳机已自动关联并登记监听: " + m);
+                observeCompanionPresence();
+                log(app.getString(R.string.observed) + m);
             } else {
-                log("自动关联失败(" + m + "): " + out);
+                log(app.getString(R.string.association_failed) + m + "): " + out);
                 synchronized (assocFailed) {
                     assocFailed.add(m);
                 }
             }
         } catch (Throwable t) {
-            log("ensureAssociation 异常: " + chain(t));
+            log(app.getString(R.string.association_error) + chain(t));
             synchronized (assocFailed) {
                 assocFailed.add(m);
             }
@@ -896,7 +943,7 @@ public final class DirectorCore {
     }
 
     /** 向 CDM 登记设备在场监听：耳机 ACL 连接时系统会绑定并拉起本进程。 */
-    private void observeCompanionPresence() {
+    void observeCompanionPresence() {
         if (Build.VERSION.SDK_INT < 33) return;
         try {
             android.companion.CompanionDeviceManager cdm =
@@ -906,19 +953,24 @@ public final class DirectorCore {
             for (android.companion.AssociationInfo a : cdm.getMyAssociations()) {
                 String mac = null;
                 try {
-                    mac = String.valueOf(a.getDeviceMacAddress());
+                    if (a.getDeviceMacAddress() != null) mac = a.getDeviceMacAddress().toString();
                 } catch (Throwable ignored) {
                 }
                 if (mac == null) continue;
                 try {
-                    cdm.startObservingDevicePresence(mac);
-                    log("CDM 在场监听已登记: " + mac);
+                    if (Build.VERSION.SDK_INT >= 36) {
+                        cdm.startObservingDevicePresence(new android.companion.ObservingDevicePresenceRequest.Builder()
+                                .setAssociationId(a.getId()).build());
+                    } else {
+                        cdm.startObservingDevicePresence(mac);
+                    }
+                    log(app.getString(R.string.observe_registered) + mac);
                 } catch (Throwable t) {
-                    log("CDM 在场监听登记失败 " + mac + ": " + t);
+                    log(app.getString(R.string.observe_failed) + mac + ": " + t);
                 }
             }
         } catch (Throwable t) {
-            log("CDM 初始化失败: " + t);
+            log(app.getString(R.string.cdm_init) + t);
         }
     }
 
@@ -929,8 +981,13 @@ public final class DirectorCore {
      * 失败且给了 fallback 时回调（供无障碍服务走原 UI 流程兜底）。
      */
     public void scheduleAutoFix(String mac, Runnable fallback) {
-        if (!fixing.compareAndSet(false, true)) {
-            log("autoFix 已在进行，跳过重复触发");
+        if (!isAutoFixEnabled() || !canConnect() || mac == null) return;
+        if (Build.VERSION.SDK_INT < 33) {
+            if (Config.isUiFlowEnabled(app)) LhdcAutoService.fallback(mac);
+            return;
+        }
+        if (!fixing.add(mac)) {
+            log(app.getString(R.string.duplicate));
             return;
         }
         api.execute(() -> {
@@ -938,11 +995,14 @@ public final class DirectorCore {
                 // 等待 A2DP 建流且能力表填充完成（CDM 回调在 ACL 层，可比 A2DP 早 1s+；
                 // 建流初期可选编码器列表只有强制编码器，立刻读会把"半满能力表"
                 // 误判为不支持——必须等它填充）
+                if (!isAutoFixEnabled()) return;
+                ensureAssociation(mac);
                 boolean a2dpReady = false;
                 for (int i = 0; i < 30; i++) { // 最多 ~15s
                     try {
+                        if (!isAutoFixEnabled()) return;
                         BluetoothDevice d = target(mac);
-                        if (d != null) {
+                        if (d != null && connected(mac)) {
                             Object st = HiddenApiBypass.invoke(BluetoothA2dp.class,
                                     awaitProxy(), "getCodecStatus", d);
                             if (st != null) {
@@ -953,7 +1013,10 @@ public final class DirectorCore {
                             }
                         }
                     } catch (Throwable readErr) {
-                        // 无 CDM 关联等读权限问题：等一会儿再试，别提前退出
+                        if (connected(mac)) {
+                            a2dpReady = true; // Reading may be denied even if a write is possible.
+                            break;
+                        }
                     }
                     Thread.sleep(500);
                 }
@@ -962,7 +1025,7 @@ public final class DirectorCore {
                     return;
                 }
                 String[] err = new String[1];
-                int r = applyWithRetry(mac, err);
+                int r = applyWithRetry(mac, err, true);
                 String st;
                 try {
                     BluetoothDevice d = target(mac);
@@ -970,36 +1033,81 @@ public final class DirectorCore {
                 } catch (Throwable e) {
                     st = "unreadable";
                 }
-                if (r == 2) {
+                if (r == 3) {
+                    guardUntil.remove(mac);
+                    tl("AUTOFIX_UNVERIFIED " + app.getString(R.string.verify_error) + st);
+                } else if (r == 2) {
+                    guardUntil.remove(mac);
                     tl("AUTOFIX_SKIP " + err[0] + " " + st);
                 } else {
                     tl("AUTOFIX_" + (r == 0 ? "OK " : "FAIL:" + err[0] + " ") + st);
-                    if (r != 0 && fallback != null) {
-                        log("API 修复未达标，转 UI 兜底流程");
-                        fallback.run();
+                    if (r != 0) guardUntil.remove(mac);
+                    if (r != 0 && Config.isUiFlowEnabled(app) && isAutoFixEnabled() && connected(mac)) {
+                        log(app.getString(R.string.using_fallback));
+                        if (fallback != null) fallback.run();
+                        else LhdcAutoService.fallback(mac);
                     }
                 }
             } catch (Throwable t) {
                 log("autoFix ERR: " + t);
             } finally {
-                fixing.set(false);
+                fixing.remove(mac);
             }
         });
     }
 
-    /** 连接后看守窗口：窗口内编码器被改偏则自动纠正（防 MIUI 建连后回拉）。 */
-    private volatile long guardUntil;
+    private boolean connected(String mac) throws Exception {
+        BluetoothDevice d = target(mac);
+        return d != null && connectedDevices().contains(d);
+    }
 
+    @androidx.annotation.RequiresApi(33)
+    private BluetoothCodecConfig readConfig(BluetoothDevice device) throws Exception {
+        Object status = HiddenApiBypass.invoke(BluetoothA2dp.class, awaitProxy(), "getCodecStatus", device);
+        if (status == null) return null;
+        return (BluetoothCodecConfig) HiddenApiBypass.getDeclaredMethod(status.getClass(),
+                "getCodecConfig").invoke(status);
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    private static int ldacRates(Object status) throws Exception {
+        Object list = HiddenApiBypass.getDeclaredMethod(status.getClass(),
+                "getCodecsSelectableCapabilities").invoke(status);
+        int rates = 0;
+        if (list instanceof List) {
+            for (Object item : (List<?>) list) {
+                if (item instanceof BluetoothCodecConfig) {
+                    BluetoothCodecConfig cfg = (BluetoothCodecConfig) item;
+                    if (cfg.getCodecType() == BluetoothCodecConfig.SOURCE_CODEC_TYPE_LDAC) rates |= cfg.getSampleRate();
+                }
+            }
+        }
+        return rates;
+    }
+
+    @androidx.annotation.RequiresApi(33)
+    private static boolean matches(BluetoothCodecConfig wanted, BluetoothCodecConfig actual) {
+        if (actual == null || wanted.getCodecType() != actual.getCodecType()) return false;
+        if (wanted.getCodecType() == BluetoothCodecConfig.SOURCE_CODEC_TYPE_LDAC) {
+            return Ldac.matches(wanted.getCodecSpecific1(), wanted.getSampleRate(),
+                    actual.getCodecSpecific1(), actual.getSampleRate());
+        }
+        return wanted.getCodecSpecific1() == 0 || wanted.getCodecSpecific1() == actual.getCodecSpecific1();
+    }
+
+    @androidx.annotation.RequiresApi(33)
     private boolean isAtTarget(String mac) {
         try {
             BluetoothCodecConfig cfg = buildTargetFromConfig(mac);
-            if (cfg == null) return true; // 无映射不干预
+            if (cfg == null || !connected(mac)) return true;
             BluetoothDevice d = target(mac);
             if (d == null) return true;
-            String st = describeOf(d);
-            return st.contains("codec=" + codecName(cfg.getCodecType()) + " ")
-                    && (cfg.getCodecType() == 4
-                        || st.contains("s1=0x" + Long.toHexString(cfg.getCodecSpecific1())));
+            if (cfg.getCodecType() == BluetoothCodecConfig.SOURCE_CODEC_TYPE_LDAC) {
+                Object status = HiddenApiBypass.invoke(BluetoothA2dp.class, awaitProxy(), "getCodecStatus", d);
+                if (status == null) return true;
+                cfg = buildTargetFromConfig(mac, ldacRates(status));
+            }
+            return matches(cfg, readConfig(d));
         } catch (Throwable t) {
             return true; // 读不到就不干预
         }
@@ -1021,17 +1129,28 @@ public final class DirectorCore {
             String m = normalize(mac);
             return m == null ? null : adapter.getRemoteDevice(m);
         }
-        List<BluetoothDevice> l = p.getConnectedDevices();
+        List<BluetoothDevice> l = connectedDevices();
         return l.isEmpty() ? null : l.get(0);
+    }
+
+    List<BluetoothDevice> connectedDevices() {
+        BluetoothA2dp proxy = a2dp;
+        try {
+            if (proxy != null && canConnect()) return proxy.getConnectedDevices();
+        } catch (SecurityException revoked) {
+            log(app.getString(R.string.permission_denied));
+        }
+        return java.util.Collections.emptyList();
     }
 
     private String firstConnectedMac() throws Exception {
         BluetoothA2dp p = awaitProxy();
         if (p == null) return null;
-        List<BluetoothDevice> l = p.getConnectedDevices();
+        List<BluetoothDevice> l = connectedDevices();
         return l.isEmpty() ? null : l.get(0).getAddress();
     }
 
+    @androidx.annotation.RequiresApi(33)
     private String describeOf(BluetoothDevice d) throws Exception {
         Object status = HiddenApiBypass.invoke(BluetoothA2dp.class, awaitProxy(),
                 "getCodecStatus", d);
@@ -1040,6 +1159,7 @@ public final class DirectorCore {
 
     /** 反射解析 BluetoothCodecStatus，输出紧凑单行。 */
     private String describeStatus(Object status) {
+        if (Build.VERSION.SDK_INT < 33) return String.valueOf(status);
         try {
             Object cfg = HiddenApiBypass.getDeclaredMethod(status.getClass(),
                     "getCodecConfig").invoke(status);
@@ -1117,22 +1237,14 @@ public final class DirectorCore {
     }
 
     private static String normalize(String raw) {
-        if (raw == null) return null;
-        String s = raw.trim().replace(":", "").replace("-", "").replace(" ", "")
-                .toUpperCase(Locale.US);
-        if (s.length() != 12) return null;
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 6; i++) {
-            if (i > 0) sb.append(':');
-            sb.append(s, i * 2, i * 2 + 2);
-        }
-        return sb.toString();
+        return Config.normalizeMac(raw);
     }
 
     private static String safeName(BluetoothDevice d) {
         try {
-            return d.getName() == null ? "?" : d.getName();
-        } catch (Throwable t) {
+            String name = d.getName();
+            return name == null ? "?" : name;
+        } catch (SecurityException t) {
             return "?";
         }
     }
@@ -1148,7 +1260,7 @@ public final class DirectorCore {
     }
 
     public void log(String s) {
-        android.util.Log.i("LHDCDirector", s);
+        android.util.Log.i("LHDCDirector", Config.redactMac(s));
         String time = new SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date());
         synchronized (logs) {
             logs.addLast(time + " " + s);

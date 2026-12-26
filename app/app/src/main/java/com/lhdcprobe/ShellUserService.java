@@ -24,7 +24,7 @@ public class ShellUserService extends Binder {
             throws RemoteException {
         if (code == CMD_EXEC) {
             String cmd = data.readString();
-            reply.writeString(exec(cmd));
+            reply.writeString(ShellCommands.allowed(cmd) ? exec(cmd) : "ERR:invalid-command");
             return true;
         }
         return super.onTransact(code, data, reply, flags);

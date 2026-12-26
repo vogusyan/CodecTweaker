@@ -15,7 +15,7 @@
         <TextView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="高级功能"
+            android:text="@string/advanced"
             android:textAppearance="?attr/textAppearanceHeadlineSmall"
             android:textStyle="bold" />
 
@@ -24,7 +24,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="16dp"
-            android:text="以下均为可选能力；日常自动修复不依赖这里的任何开关"
+            android:text="@string/advanced_tip"
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -46,14 +46,14 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="无障碍 UI 兜底流程"
+                    android:text="@string/fallback"
                     android:textAppearance="?attr/textAppearanceTitleMedium" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="默认关闭。仅当 API 修复失败时才需要开启本流程，通过自动点击系统设置页切换编码器。"
+                    android:text="@string/fallback_tip"
                     android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="12sp" />
 
@@ -62,14 +62,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="启用无障碍 UI 兜底" />
+                    android:text="@string/enable_fallback" />
 
                 <TextView
                     android:id="@+id/tv_a11y_status"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="无障碍服务：检查中…"
+                    android:text="@string/checking_service"
                     android:textSize="14sp" />
 
                 <TextView
@@ -77,7 +77,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="Shizuku：检查中…"
+                    android:text="@string/checking_shizuku"
                     android:textSize="14sp" />
 
                 <com.google.android.material.button.MaterialButton
@@ -86,7 +86,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:text="开启无障碍服务" />
+                    android:text="@string/open_service" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_shizuku"
@@ -94,7 +94,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="授权 / 启动 Shizuku" />
+                    android:text="@string/open_shizuku" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_app_details"
@@ -102,7 +102,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="打开应用详情（后台弹出界面）" />
+                    android:text="@string/app_details" />
 
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
@@ -125,7 +125,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="自定义方案 / 流程参数"
+                    android:text="@string/custom_settings"
                     android:textAppearance="?attr/textAppearanceTitleMedium" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
@@ -133,20 +133,20 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="完成后退出设置" />
+                    android:text="@string/exit_settings" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
                     android:id="@+id/sw_resume_music"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="完成后继续播放当前音乐" />
+                    android:text="@string/resume_music" />
 
                 <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:hint="编码器行标题">
+                    android:hint="@string/codec_row">
 
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/et_codec_row"
@@ -158,7 +158,7 @@
                 <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="要选择的编码器（仅自定义）">
+                    android:hint="@string/codec_option">
 
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/et_codec_option"
@@ -170,7 +170,7 @@
                 <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="播放质量行标题">
+                    android:hint="@string/quality_row">
 
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/et_quality_row"
@@ -182,7 +182,7 @@
                 <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="要选择的质量档（留空 = 跳过）">
+                    android:hint="@string/quality_option">
 
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/et_quality_option"
@@ -194,7 +194,7 @@
                 <com.google.android.material.textfield.TextInputLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:hint="触发延迟（毫秒，默认 2500）">
+                    android:hint="@string/delay">
 
                     <com.google.android.material.textfield.TextInputEditText
                         android:id="@+id/et_delay"
@@ -208,14 +208,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="仅亮屏时执行" />
+                    android:text="@string/screen_on" />
 
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_save_advanced"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="10dp"
-                    android:text="保存（协议将切换为“自定义”）" />
+                    android:text="@string/save_custom" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -237,7 +237,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="测试与日志"
+                    android:text="@string/tests"
                     android:textAppearance="?attr/textAppearanceTitleMedium" />
 
                 <LinearLayout
@@ -251,7 +251,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="测试触发" />
+                        android:text="@string/trigger" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_diagnostics"
@@ -260,7 +260,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
                         android:layout_weight="1"
-                        android:text="诊断工具" />
+                        android:text="@string/diagnostics" />
                 </LinearLayout>
 
                 <LinearLayout
@@ -275,7 +275,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="复制日志" />
+                        android:text="@string/copy_logs" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_clear_log"
@@ -284,7 +284,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
                         android:layout_weight="1"
-                        android:text="清空" />
+                        android:text="@string/clear" />
                 </LinearLayout>
 
                 <ScrollView

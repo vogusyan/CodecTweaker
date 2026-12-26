@@ -27,7 +27,7 @@ public class CliProvider extends ContentProvider {
                 && uid != Process.SYSTEM_UID && uid != Process.myUid()) {
             throw new SecurityException("cli: uid " + uid + " not allowed");
         }
-        String result = DirectorCore.get(requireContext()).exec(method, arg);
+        String result = DirectorCore.get(getContext()).exec(method, arg);
         Bundle b = new Bundle();
         b.putString("result", result);
         return b;

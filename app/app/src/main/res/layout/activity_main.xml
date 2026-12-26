@@ -24,7 +24,7 @@
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
             android:layout_marginBottom="16dp"
-            android:text="连接耳机后自动恢复高音质编码器"
+            android:text="@string/subtitle"
             android:textAppearance="?attr/textAppearanceBodyMedium"
             android:textColor="?attr/colorOnSurfaceVariant" />
 
@@ -46,13 +46,13 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="我的耳机"
+                    android:text="@string/my_devices"
                     android:textAppearance="?attr/textAppearanceTitleMedium" />
 
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="点击记忆的耳机可切换到它的预设方案"
+                    android:text="@string/preset_tip"
                     android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="12sp" />
 
@@ -75,7 +75,7 @@
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:text="扫描选择" />
+                        android:text="@string/scan" />
 
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/btn_manual_entry"
@@ -84,7 +84,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginStart="8dp"
                         android:layout_weight="1"
-                        android:text="手动输入" />
+                        android:text="@string/manual" />
                 </LinearLayout>
 
                 <com.google.android.material.button.MaterialButton
@@ -92,7 +92,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="记忆已连接设备（列表选择）" />
+                    android:text="@string/remember_connected" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -114,7 +114,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="自动切换方案"
+                    android:text="@string/profile"
                     android:textAppearance="?attr/textAppearanceTitleMedium" />
 
                 <com.google.android.material.materialswitch.MaterialSwitch
@@ -122,14 +122,14 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="连接后自动切换" />
+                    android:text="@string/auto_switch" />
 
                 <TextView
                     android:id="@+id/tv_fix_status"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="自动修复状态：检查中…"
+                    android:text="@string/checking_auto"
                     android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="12sp" />
 
@@ -139,7 +139,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="14dp"
-                    android:hint="协议">
+                    android:hint="@string/codec">
 
                     <com.google.android.material.textfield.MaterialAutoCompleteTextView
                         android:id="@+id/sp_codec"
@@ -154,7 +154,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="12dp"
-                    android:hint="播放质量">
+                    android:hint="@string/quality">
 
                     <com.google.android.material.textfield.MaterialAutoCompleteTextView
                         android:id="@+id/sp_quality"
@@ -183,7 +183,7 @@
                 <TextView
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="实时状态"
+                    android:text="@string/live"
                     android:textAppearance="?attr/textAppearanceTitleMedium" />
 
                 <TextView
@@ -191,7 +191,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="8dp"
-                    android:text="耳机：查询中…"
+                    android:text="@string/checking_device"
                     android:textSize="14sp" />
 
                 <TextView
@@ -199,7 +199,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="编码器：—"
+                    android:text="@string/no_codec"
                     android:textSize="14sp" />
 
                 <TextView
@@ -207,7 +207,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="码率：—"
+                    android:text="@string/no_bitrate"
                     android:textSize="14sp" />
 
                 <TextView
@@ -215,7 +215,7 @@
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="4dp"
-                    android:text="可选：—"
+                    android:text="@string/no_choices"
                     android:textColor="?attr/colorOnSurfaceVariant"
                     android:textSize="12sp" />
             </LinearLayout>
@@ -226,6 +226,6 @@
             style="?attr/materialButtonOutlinedStyle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="高级功能" />
+            android:text="@string/advanced" />
     </LinearLayout>
 </ScrollView>

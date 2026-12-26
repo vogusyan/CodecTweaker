@@ -9,7 +9,7 @@
     <com.google.android.material.textfield.TextInputLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:hint="蓝牙地址，例如 FC:C3:3A:00:03:AC">
+        android:hint="@string/mac_hint">
 
         <com.google.android.material.textfield.TextInputEditText
             android:id="@+id/et_manual_mac"

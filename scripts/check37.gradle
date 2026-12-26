@@ -1,0 +1,16 @@
+allprojects {
+    afterEvaluate { p ->
+        if (p.name != 'app') return
+        p.tasks.register('verifyAndroid37', JavaCompile) {
+            def normal = p.tasks.named('compileReleaseJavaWithJavac').get()
+            dependsOn normal
+            source normal.source
+            classpath = normal.classpath.filter { it.name != 'android.jar' } + p.files(System.getenv("ANDROID_HOME") + '/platforms/android-37.0/android.jar')
+            options.encoding = 'UTF-8'
+            options.compilerArgs = ['-proc:none']
+            sourceCompatibility = '17'
+            targetCompatibility = '17'
+            destinationDirectory.set(p.layout.buildDirectory.dir('checks/android37'))
+        }
+    }
+}

@@ -159,6 +159,7 @@ public class CodecDirectorActivity extends AppCompatActivity {
 
     private void buildUi() {
         ScrollView scroll = new ScrollView(this);
+        scroll.setFitsSystemWindows(true);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         int p = dp(14);
@@ -167,44 +168,50 @@ public class CodecDirectorActivity extends AppCompatActivity {
         setContentView(scroll);
 
         TextView title = new TextView(this);
-        title.setText("协议定向连接实验（不关协议，靠偏好 + 早期钩子）");
+        title.setText(getString(R.string.experiment));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         root.addView(title);
 
-        addrEdit = addEdit(root, "耳机 MAC", "");
+        addrEdit = addEdit(root, getString(R.string.mac), "");
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0,
                 LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        codecTypeEdit = addEdit(row, "codecType（本机 LHDC V3=13）", "13");
+        codecTypeEdit = addEdit(row, getString(R.string.local_codec), "13");
         codecTypeEdit.setLayoutParams(lp);
-        specific1Edit = addEdit(row, "specific1（900k=7）", "7");
+        specific1Edit = addEdit(row, getString(R.string.local_specific), "7");
         specific1Edit.setLayoutParams(lp);
         root.addView(row);
 
-        addButton(root, "① 填入当前已连接的耳机", v -> fillConnectedDevice());
-        addButton(root, "①b CDM 关联此耳机（HyperOS 调 API 的前置条件）",
+        addButton(root, getString(R.string.fill_device), v -> fillConnectedDevice());
+        addButton(root, getString(R.string.link_device),
                 v -> cdmAssociate());
-        addButton(root, "② 读当前编码器状态", v -> api(this::readStatus));
-        addButton(root, "③ 写 LHDC 偏好（窄：96k/24bit）", v -> api(() ->
-                writePreference(buildConfig(false))));
-        addButton(root, "③b 写 HyperOS 参数（prio=1000000, 48k/24, 900k）", v -> api(() ->
-                writePreference(buildHyperOsConfig())));
-        addButton(root, "④ 写 LHDC 偏好（宽：全采样率/位深掩码）", v -> api(() ->
-                writePreference(buildConfig(true))));
-        addButton(root, "⑤ 开始连接监听（只观察：MIUI 何时选了 AAC）",
+        addButton(root, getString(R.string.read_codec), v -> api(this::readStatus));
+        addButton(root, getString(R.string.write_narrow), v -> {
+            if (Build.VERSION.SDK_INT >= 33) api(() -> writePreference(buildConfig(false)));
+            else toast(getString(R.string.api_unavailable));
+        });
+        addButton(root, getString(R.string.write_hyper), v -> {
+            if (Build.VERSION.SDK_INT >= 33) api(() -> writePreference(buildHyperOsConfig()));
+            else toast(getString(R.string.api_unavailable));
+        });
+        addButton(root, getString(R.string.write_wide), v -> {
+            if (Build.VERSION.SDK_INT >= 33) api(() -> writePreference(buildConfig(true)));
+            else toast(getString(R.string.api_unavailable));
+        });
+        addButton(root, getString(R.string.watch_observe),
                 v -> startWatch(MODE_OBSERVE));
-        addButton(root, "⑥ 开始连接监听（ACL 瞬间写 LHDC 偏好）",
+        addButton(root, getString(R.string.watch_write),
                 v -> startWatch(MODE_WRITE_AT_ACL));
-        addButton(root, "⑦ 读可选编解码器开关", v -> api(this::readOptionalCodecs));
-        addButton(root, "⑧ 停用可选编解码器（演示：LHDC 也会被关掉）", v ->
+        addButton(root, getString(R.string.read_optional), v -> api(this::readOptionalCodecs));
+        addButton(root, getString(R.string.disable_optional), v ->
                 api(() -> setOptionalCodecs(OPTIONAL_CODECS_PREF_DISABLED)));
-        addButton(root, "⑨ 恢复启用可选编解码器", v ->
+        addButton(root, getString(R.string.enable_optional), v ->
                 api(() -> setOptionalCodecs(OPTIONAL_CODECS_PREF_ENABLED)));
-        addButton(root, "复制日志", v -> copyLog());
+        addButton(root, getString(R.string.copy_logs), v -> copyLog());
 
         watchStatus = new TextView(this);
-        watchStatus.setText("未在监听");
+        watchStatus.setText(getString(R.string.idle));
         watchStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         root.addView(watchStatus);
 
@@ -229,14 +236,14 @@ public class CodecDirectorActivity extends AppCompatActivity {
     // ---------- 蓝牙基础 ----------
 
     private boolean btReady() {
-        if (adapter == null || !adapter.isEnabled()) {
-            toast("请先打开蓝牙");
-            return false;
-        }
-        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
+        if (android.os.Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT)
                 != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 1);
-            toast("请允许蓝牙权限后重试");
+            toast(getString(R.string.grant_bt));
+            return false;
+        }
+        if (adapter == null || !adapter.isEnabled()) {
+            toast(getString(R.string.enable_bt));
             return false;
         }
         return true;
@@ -245,7 +252,7 @@ public class CodecDirectorActivity extends AppCompatActivity {
     private BluetoothDevice device() {
         String addr = normalize(addrEdit.getText().toString());
         if (addr == null) {
-            toast("MAC 格式不对");
+            toast(getString(R.string.bad_mac));
             return null;
         }
         return adapter.getRemoteDevice(addr);
@@ -254,12 +261,18 @@ public class CodecDirectorActivity extends AppCompatActivity {
     private void fillConnectedDevice() {
         if (!btReady()) return;
         if (a2dp != null) {
-            List<BluetoothDevice> list = a2dp.getConnectedDevices();
+            List<BluetoothDevice> list;
+            try {
+                list = a2dp.getConnectedDevices();
+            } catch (SecurityException e) {
+                toast(getString(R.string.permission_denied));
+                return;
+            }
             if (!list.isEmpty()) {
                 addrEdit.setText(list.get(0).getAddress());
-                log("已填入连接中的耳机: " + list.get(0).getAddress());
+                log(getString(R.string.filled) + list.get(0).getAddress());
             } else {
-                log("当前没有已连接的 A2DP 耳机");
+                log(getString(R.string.no_a2dp));
             }
             return;
         }
@@ -287,49 +300,52 @@ public class CodecDirectorActivity extends AppCompatActivity {
                 (android.companion.CompanionDeviceManager)
                         getSystemService(Context.COMPANION_DEVICE_SERVICE);
         if (cdm == null) {
-            log("设备不支持 CompanionDeviceManager");
+            log(getString(R.string.cdm_unsupported));
             return;
         }
-        log("当前 CDM 关联数: " + cdm.getAssociations().size());
+        log(getString(R.string.links) + cdm.getAssociations().size());
         android.companion.AssociationRequest request =
                 new android.companion.AssociationRequest.Builder()
                         .addDeviceFilter(new android.companion.BluetoothDeviceFilter.Builder()
                                 .setAddress(device.getAddress())
                                 .build())
                         .build();
-        log("发起 CDM 关联: " + device.getAddress() + "（请在系统弹窗中确认）");
+        log(getString(R.string.cdm_start) + device.getAddress() + getString(R.string.confirm_system));
         try {
             cdm.associate(request, new android.companion.CompanionDeviceManager.Callback() {
                 @Override
+                public void onAssociationPending(android.content.IntentSender sender) {
+                    try {
+                        startIntentSenderForResult(sender, 101, null, 0, 0, 0);
+                    } catch (android.content.IntentSender.SendIntentException e) {
+                        log(getString(R.string.cdm_error) + e);
+                    }
+                }
+
+                @Override
+                @androidx.annotation.RequiresApi(33)
                 public void onAssociationCreated(android.companion.AssociationInfo info) {
-                    log("CDM 关联成功: id=" + info.getId() + "，现在可以重试 ②/③/④");
+                    DirectorCore.get(getApplicationContext()).observeCompanionPresence();
+                    log(getString(R.string.cdm_ok) + info.getId() + getString(R.string.retry_steps));
                 }
 
                 @Override
                 public void onFailure(CharSequence error) {
-                    log("CDM 关联失败: " + error);
+                    log(getString(R.string.cdm_failed) + error);
                 }
             }, new Handler(Looper.getMainLooper()));
         } catch (Throwable t) {
-            log("CDM 关联异常: " + chain(t));
+            log(getString(R.string.cdm_error) + chain(t));
         }
     }
 
     private static String normalize(String raw) {
-        if (raw == null) return null;
-        String s = raw.trim().replace(":", "").replace("-", "").replace(" ", "")
-                .toUpperCase(Locale.US);
-        if (s.length() != 12) return null;
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 6; i++) {
-            if (i > 0) sb.append(':');
-            sb.append(s, i * 2, i * 2 + 2);
-        }
-        return sb.toString();
+        return Config.normalizeMac(raw);
     }
 
     // ---------- 隐藏 API 调用（直调优先，被拒时经 Shizuku 以 shell 身份重试） ----------
 
+    @androidx.annotation.RequiresApi(28)
     private java.lang.reflect.Field findServiceField() throws Exception {
         if (mServiceField != null) return mServiceField;
         for (Field f : HiddenApiBypass.getInstanceFields(BluetoothA2dp.class)) {
@@ -339,10 +355,11 @@ public class CodecDirectorActivity extends AppCompatActivity {
                 break;
             }
         }
-        if (mServiceField == null) throw new IllegalStateException("找不到 mService 字段");
+        if (mServiceField == null) throw new IllegalStateException(getString(R.string.missing_service));
         return mServiceField;
     }
 
+    @androidx.annotation.RequiresApi(28)
     private Object wrapShizukuService() throws Exception {
         if (shizukuService != null) return shizukuService;
         Object raw = findServiceField().get(a2dp);
@@ -355,24 +372,28 @@ public class CodecDirectorActivity extends AppCompatActivity {
 
     /** 直调 → SecurityException 等失败时临时换成 Shizuku 服务再试。 */
     private boolean invokeA2dp(String resultMarker, Invokable call) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 28) {
+            log(getString(R.string.api_unavailable));
+            return false;
+        }
         Field f = findServiceField();
         try {
             call.run(a2dp);
-            log(resultMarker + "（直调成功）");
+            log(resultMarker + getString(R.string.direct_ok));
             return true;
         } catch (Throwable directErr) {
             if (!Shizuku.pingBinder()) {
-                log(resultMarker + " 直调失败且 Shizuku 不可用: " + chain(directErr));
+                log(resultMarker + getString(R.string.direct_failed) + chain(directErr));
                 return false;
             }
             Object orig = f.get(a2dp);
             try {
                 f.set(a2dp, wrapShizukuService());
                 call.run(a2dp);
-                log(resultMarker + "（经 Shizuku 成功）");
+                log(resultMarker + getString(R.string.via_shizuku));
                 return true;
             } catch (Throwable shizukuErr) {
-                log(resultMarker + " 直调与 Shizuku 均失败 | 直调: " + chain(directErr)
+                log(resultMarker + getString(R.string.both_failed) + chain(directErr)
                         + " | Shizuku: " + chain(shizukuErr));
                 return false;
             } finally {
@@ -403,6 +424,9 @@ public class CodecDirectorActivity extends AppCompatActivity {
 
     // ---------- 实验动作 ----------
 
+    // The wide diagnostic deliberately passes a vendor capability mask.
+    @android.annotation.SuppressLint("WrongConstant")
+    @androidx.annotation.RequiresApi(33)
     private BluetoothCodecConfig buildConfig(boolean wideMask) {
         int codecType = parse(codecTypeEdit, 13);
         long specific1 = parse(specific1Edit, 7);
@@ -432,10 +456,11 @@ public class CodecDirectorActivity extends AppCompatActivity {
      * prio=1000000（本 ROM 的 HIGHEST，注意 AOSP 常量 1000 在这里比 SBC 的 1001 还低），
      * 采样率/位深窄配置（48k/24bit），s1 按小米码率编码（0x8003=900kbps）。
      */
+    @androidx.annotation.RequiresApi(33)
     private BluetoothCodecConfig buildHyperOsConfig() {
         return new BluetoothCodecConfig.Builder()
                 .setCodecType(parse(codecTypeEdit, 13))
-                .setCodecPriority(1000000)
+                .setCodecPriority(BluetoothCodecConfig.CODEC_PRIORITY_HIGHEST)
                 .setSampleRate(BluetoothCodecConfig.SAMPLE_RATE_48000)
                 .setBitsPerSample(BluetoothCodecConfig.BITS_PER_SAMPLE_24)
                 .setChannelMode(BluetoothCodecConfig.CHANNEL_MODE_STEREO)
@@ -454,64 +479,81 @@ public class CodecDirectorActivity extends AppCompatActivity {
     private boolean ensureProxy() {
         if (a2dp == null) {
             fillConnectedDevice();
-            log("A2DP 代理未就绪，已尝试绑定，请稍后重试");
+            log(getString(R.string.proxy_retry));
             return false;
         }
         return true;
     }
 
     private void readStatus() throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 28) {
+            log(getString(R.string.api_unavailable));
+            return;
+        }
         BluetoothDevice d = device();
         if (d == null || !ensureProxy()) return;
-        invokeA2dp("读状态", proxy ->
+        invokeA2dp(getString(R.string.read_status), proxy ->
                 dumpStatusFull(HiddenApiBypass.invoke(BluetoothA2dp.class, proxy,
-                        "getCodecStatus", d), "状态"));
+                        "getCodecStatus", d), getString(R.string.status)));
     }
 
+    @androidx.annotation.RequiresApi(33)
     private void writePreference(BluetoothCodecConfig cfg) throws Exception {
         BluetoothDevice d = device();
         if (d == null || !ensureProxy()) return;
-        log("写入偏好: codecType=" + cfg.getCodecType()
+        log(getString(R.string.pref_type) + cfg.getCodecType()
                 + " rate=0x" + Long.toHexString(cfg.getSampleRate())
                 + " bits=0x" + Long.toHexString(cfg.getBitsPerSample())
                 + " s1=0x" + Long.toHexString(cfg.getCodecSpecific1())
                 + " prio=HIGHEST");
-        invokeA2dp("写偏好", proxy ->
+        invokeA2dp(getString(R.string.write_pref), proxy ->
                 HiddenApiBypass.invoke(BluetoothA2dp.class, proxy,
                         "setCodecConfigPreference", d, cfg));
     }
 
     private void readOptionalCodecs() throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 28) {
+            log(getString(R.string.api_unavailable));
+            return;
+        }
         BluetoothDevice d = device();
         if (d == null || !ensureProxy()) return;
-        invokeA2dp("读可选开关", proxy -> {
+        invokeA2dp(getString(R.string.read_switch), proxy -> {
             Object v = HiddenApiBypass.invoke(BluetoothA2dp.class, proxy,
                     "isOptionalCodecsEnabled", d);
-            log("可选编解码器开关 = " + v + "（0=停用 1=启用 2=未知）");
+            log(getString(R.string.optional_state) + v + getString(R.string.switch_values));
         });
     }
 
     private void setOptionalCodecs(int pref) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 28) {
+            log(getString(R.string.api_unavailable));
+            return;
+        }
         BluetoothDevice d = device();
         if (d == null || !ensureProxy()) return;
         boolean disable = pref == OPTIONAL_CODECS_PREF_DISABLED;
         log(disable
-                ? "停用可选编解码器…（预期：只剩 SBC，LHDC/AAC/LDAC 全失效——"
-                  + "这就是免 root 下\"关闭其他协议\"做不到定向的原因）"
-                : "恢复启用可选编解码器…");
-        boolean ok = invokeA2dp("写开关", proxy ->
+                ? getString(R.string.disable_notice)
+                  + getString(R.string.disable_reason)
+                : getString(R.string.enable_notice));
+        boolean ok = invokeA2dp(getString(R.string.write_switch), proxy ->
                 HiddenApiBypass.invoke(BluetoothA2dp.class, proxy,
                         "setOptionalCodecsEnabled", d, pref));
         if (!ok) {
-            invokeA2dp("写开关(旧方法)", proxy -> HiddenApiBypass.invoke(
+            invokeA2dp(getString(R.string.write_legacy), proxy -> HiddenApiBypass.invoke(
                     BluetoothA2dp.class, proxy,
                     disable ? "disableOptionalCodecs" : "enableOptionalCodecs", d));
         }
     }
 
     private void dumpStatusFull(Object status, String tag) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            log(tag + " " + String.valueOf(status));
+            return;
+        }
         if (status == null) {
-            log(tag + ": null（未连接或无缓存）");
+            log(tag + getString(R.string.null_status));
             return;
         }
         Object cfg = HiddenApiBypass.getDeclaredMethod(status.getClass(), "getCodecConfig")
@@ -520,7 +562,7 @@ public class CodecDirectorActivity extends AppCompatActivity {
             BluetoothCodecConfig c = (BluetoothCodecConfig) cfg;
             long t = watchMode == MODE_IDLE ? -1
                     : SystemClock.elapsedRealtime() - watchStart;
-            log(tag + (t >= 0 ? " [+" + t + "ms]" : "") + ": 当前 codecType="
+            log(tag + (t >= 0 ? " [+" + t + "ms]" : "") + getString(R.string.current_codec)
                     + c.getCodecType() + " (" + codecName(c.getCodecType()) + ")"
                     + " rate=0x" + Long.toHexString(c.getSampleRate())
                     + " bits=0x" + Long.toHexString(c.getBitsPerSample())
@@ -529,7 +571,7 @@ public class CodecDirectorActivity extends AppCompatActivity {
         Object list = HiddenApiBypass.getDeclaredMethod(status.getClass(),
                 "getCodecsSelectableCapabilities").invoke(status);
         if (list instanceof List) {
-            StringBuilder sb = new StringBuilder("  可选: ");
+            StringBuilder sb = new StringBuilder(getString(R.string.selectable));
             for (Object o : (List<?>) list) {
                 if (o instanceof BluetoothCodecConfig) {
                     sb.append(codecName(((BluetoothCodecConfig) o).getCodecType()))
@@ -562,23 +604,23 @@ public class CodecDirectorActivity extends AppCompatActivity {
                 long t = SystemClock.elapsedRealtime() - watchStart;
                 if (BluetoothDevice.ACTION_ACL_CONNECTED.equals(action)) {
                     tAcl = t;
-                    log("[+" + t + "ms] ACL 已连接");
-                    if (watchMode == MODE_WRITE_AT_ACL) {
+                    log("[+" + t + getString(R.string.acl_connected));
+                    if (watchMode == MODE_WRITE_AT_ACL && Build.VERSION.SDK_INT >= 33) {
                         api(() -> writePreference(buildConfig(true)));
                     }
                 } else if (BluetoothDevice.ACTION_ACL_DISCONNECTED.equals(action)) {
-                    log("[+" + t + "ms] ACL 已断开");
+                    log("[+" + t + getString(R.string.acl_disconnected));
                 } else if (BluetoothA2dp.ACTION_CONNECTION_STATE_CHANGED.equals(action)) {
                     int state = intent.getIntExtra(
                             "android.bluetooth.profile.extra.STATE", -1);
                     if (state == BluetoothProfile.STATE_CONNECTED) {
                         tA2dp = t;
-                        log("[+" + t + "ms] A2DP 已连接");
+                        log("[+" + t + getString(R.string.a2dp_connected));
                     } else {
                         log("[+" + t + "ms] A2DP state=" + state);
                     }
                 } else if (ACTION_CODEC_CONFIG_CHANGED.equals(action)) {
-                    log("[+" + t + "ms] CODEC_CONFIG_CHANGED 广播");
+                    log("[+" + t + getString(R.string.codec_broadcast));
                     Object status = Build.VERSION.SDK_INT >= 33
                             ? intent.getParcelableExtra(EXTRA_CODEC_STATUS,
                                     android.os.Parcelable.class)
@@ -586,9 +628,9 @@ public class CodecDirectorActivity extends AppCompatActivity {
                     if (status != null) {
                         api(() -> {
                             try {
-                                dumpStatusFull(status, "广播");
+                                dumpStatusFull(status, getString(R.string.broadcast));
                             } catch (Throwable e) {
-                                log("解析广播状态失败: " + e);
+                                log(getString(R.string.parse_error) + e);
                             }
                         });
                     }
@@ -602,7 +644,7 @@ public class CodecDirectorActivity extends AppCompatActivity {
                 registerReceiver(btReceiver, filter);
             }
         } catch (Throwable t) {
-            log("注册广播失败: " + t);
+            log(getString(R.string.register_error) + t);
         }
     }
 
@@ -623,28 +665,28 @@ public class CodecDirectorActivity extends AppCompatActivity {
         tA2dp = -1;
         lastReportedCodec = Integer.MIN_VALUE;
         watchStatus.setText(mode == MODE_WRITE_AT_ACL
-                ? "监听中（ACL 瞬间写偏好）——请断开并重连耳机"
-                : "监听中（只观察）——请断开并重连耳机");
-        log("===== 开始监听 " + d.getAddress() + "（"
-                + (mode == MODE_WRITE_AT_ACL ? "ACL写偏好" : "只观察") + "）=====");
+                ? getString(R.string.watching_write)
+                : getString(R.string.watching));
+        log(getString(R.string.watch_start) + d.getAddress() + getString(R.string.open_bracket)
+                + (mode == MODE_WRITE_AT_ACL ? getString(R.string.acl_write) : getString(R.string.observe)) + getString(R.string.watch_separator));
         if (mode == MODE_OBSERVE) {
-            log("提示：断开状态下先按 ③/④ 写好偏好再重连，即可顺带验证\"预加载\"（A1）");
+            log(getString(R.string.preload_tip));
         }
         watchExecutor.execute(() -> pollLoop(gen));
         ui.postDelayed(() -> {
             if (gen == watchGen && watchMode != MODE_IDLE) {
                 watchMode = MODE_IDLE;
-                watchStatus.setText("监听结束");
-                log("===== 监听结束（" + POLL_TOTAL_MS / 1000 + "s）=====");
+                watchStatus.setText(getString(R.string.watch_end));
+                log(getString(R.string.watch_ended) + POLL_TOTAL_MS / 1000 + getString(R.string.seconds_end));
                 if (tAcl >= 0 && tA2dp >= 0) {
-                    log("小结: ACL→A2DP建立 " + (tA2dp - tAcl) + "ms");
+                    log(getString(R.string.acl_time) + (tA2dp - tAcl) + "ms");
                 }
                 synchronized (timeline) {
                     if (!timeline.isEmpty()) {
-                        log("小结: 编码器轨迹 " + timeline.size() + " 次变化，首次: "
+                        log(getString(R.string.codec_changes) + timeline.size() + getString(R.string.first_change)
                                 + timeline.get(0));
                     } else {
-                        log("小结: 监听期内编码器未发生变化");
+                        log(getString(R.string.no_changes));
                     }
                 }
             }
@@ -653,6 +695,10 @@ public class CodecDirectorActivity extends AppCompatActivity {
 
     /** 监听线程：每 200ms 读一次编码器状态，只在发生变化时记录。 */
     private void pollLoop(long gen) {
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            log(getString(R.string.api_unavailable));
+            return;
+        }
         long deadline = SystemClock.elapsedRealtime() + POLL_TOTAL_MS;
         while (gen == watchGen && watchMode != MODE_IDLE
                 && SystemClock.elapsedRealtime() < deadline) {
@@ -668,10 +714,11 @@ public class CodecDirectorActivity extends AppCompatActivity {
                         if (cfg instanceof BluetoothCodecConfig) {
                             BluetoothCodecConfig c = (BluetoothCodecConfig) cfg;
                             synchronized (this) {
-                                if (c.getCodecType() != lastReportedCodec) {
-                                    lastReportedCodec = c.getCodecType();
+                                int reportedCodec = c.getCodecType();
+                                if (reportedCodec != lastReportedCodec) {
+                                    lastReportedCodec = reportedCodec;
                                     long t = SystemClock.elapsedRealtime() - watchStart;
-                                    String line = "[+" + t + "ms] 编码器→"
+                                    String line = "[+" + t + getString(R.string.codec_to)
                                             + codecName(c.getCodecType())
                                             + " rate=0x" + Long.toHexString(c.getSampleRate())
                                             + " s1=0x" + Long.toHexString(c.getCodecSpecific1());
@@ -717,7 +764,7 @@ public class CodecDirectorActivity extends AppCompatActivity {
             try {
                 action.run();
             } catch (Throwable t) {
-                log("异常: " + t);
+                log(getString(R.string.exception) + t);
             }
         });
     }
@@ -742,9 +789,9 @@ public class CodecDirectorActivity extends AppCompatActivity {
         Object systemService = getSystemService(CLIPBOARD_SERVICE);
         if (systemService instanceof android.content.ClipboardManager) {
             ((android.content.ClipboardManager) systemService).setPrimaryClip(
-                    android.content.ClipData.newPlainText("定向连接实验日志",
+                    android.content.ClipData.newPlainText(getString(R.string.experiment_log),
                             TextUtils.join("\n", logs)));
-            toast("日志已复制");
+            toast(getString(R.string.copied));
         }
     }
 

@@ -134,36 +134,47 @@ public class MainActivity extends AppCompatActivity {
                 this, R.layout.item_device_picker, android.R.id.text1);
 
         spCodec.setAdapter(new ArrayAdapter<>(
-                this, R.layout.item_dropdown, android.R.id.text1, Config.CODECS));
+                this, R.layout.item_dropdown, android.R.id.text1, Config.displayOptions(this, Config.CODECS)));
         spQuality.setAdapter(new ArrayAdapter<>(
                 this, R.layout.item_dropdown, android.R.id.text1, new String[0]));
 
         swAuto.setOnCheckedChangeListener((v, isChecked) -> {
             if (loadingUi) return;
+            if (isChecked && !hasBtPermissions()) {
+                loadingUi = true;
+                swAuto.setChecked(false);
+                loadingUi = false;
+                requestBtPermissions();
+                return;
+            }
             Config.setEnabled(this, isChecked);
-            toast(isChecked ? "自动切换已开启" : "自动切换已关闭");
+            toast(isChecked ? getString(R.string.auto_on) : getString(R.string.auto_off));
         });
         spCodec.setOnItemClickListener((parent, view, position, id) -> {
             if (loadingUi) return;
-            String codec = (String) parent.getItemAtPosition(position);
-            Config.setCodecLabel(MainActivity.this, codec);
+            String codec = Config.CODECS[position];
             String mac = Config.getActiveMac(this);
-            if (mac != null) {
+            if (mac == null) {
+                Config.setCodecLabel(this, codec);
+            } else {
+                String quality = Config.presetQuality(this, mac);
                 Config.setDevicePreset(this, mac, codec,
-                        Config.presetQuality(this, mac));
+                        quality != null && Config.isQualityValidFor(this, codec, quality)
+                                ? quality : Config.defaultQualityFor(codec));
             }
             codecDropdownOpen = false;
             updateQualitySpinner();
-            toast("协议：" + codec);
+            toast(getString(R.string.protocol_label) + Config.display(this, codec));
         });
         spQuality.setOnItemClickListener((parent, view, position, id) -> {
             if (loadingUi) return;
-            String q = (String) parent.getItemAtPosition(position);
-            Config.setQualityLabel(MainActivity.this, q);
+            String q = Config.qualityOptionsFor(selectedCodec())[position];
             String mac = Config.getActiveMac(this);
             if (mac != null) {
                 Config.setDevicePreset(this, mac,
-                        Config.presetCodec(this, mac), q);
+                        selectedCodec(), q);
+            } else {
+                Config.setQualityLabel(this, q);
             }
             qualityDropdownOpen = false;
         });
@@ -203,30 +214,34 @@ public class MainActivity extends AppCompatActivity {
 
     // ---------- 配置 UI ----------
 
+    private String selectedCodec() {
+        return Config.effectiveCodecLabel(this, Config.getActiveMac(this));
+    }
+
     private void loadConfigIntoUi() {
         loadingUi = true;
         swAuto.setChecked(Config.isEnabled(this));
-        int ci = indexOf(Config.CODECS, Config.getCodecLabel(this));
+        int ci = indexOf(Config.CODECS, selectedCodec());
         if (ci < 0) ci = indexOf(Config.CODECS, Config.CODEC_CUSTOM);
-        spCodec.setText(Config.CODECS[ci], false);
+        spCodec.setText(Config.display(this, Config.CODECS[ci]), false);
         updateQualitySpinner();
         loadingUi = false;
     }
 
     private void updateQualitySpinner() {
-        String codec = Config.getCodecLabel(this);
+        String codec = selectedCodec();
         String[] opts = Config.qualityOptionsFor(codec);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                this, R.layout.item_dropdown, android.R.id.text1, opts);
+                this, R.layout.item_dropdown, android.R.id.text1, Config.displayOptions(this, opts));
         spQuality.setAdapter(adapter);
         if (opts.length == 0) {
-            spQuality.setText("无可选播放音质", false);
+            spQuality.setText(getString(R.string.no_quality), false);
             spQuality.setEnabled(false);
         } else {
             spQuality.setEnabled(true);
-            String cur = Config.getQualityLabel(this);
+            String cur = Config.effectiveQualityLabel(this, Config.getActiveMac(this));
             int qi = indexOf(opts, cur);
-            spQuality.setText(opts[qi < 0 ? 0 : qi], false);
+            spQuality.setText(Config.display(this, opts[qi < 0 ? 0 : qi]), false);
         }
     }
 
@@ -386,9 +401,9 @@ public class MainActivity extends AppCompatActivity {
                 row.setBackgroundResource(R.drawable.bg_card);
             }
             TextView tv = new TextView(this);
-            tv.setText((name.isEmpty() ? "未命名设备" : name)
-                    + (active ? "（当前预设）" : "") + "\n"
-                    + mac + " · 记忆于 " + fmt.format(new Date(ts)));
+            tv.setText((name.isEmpty() ? getString(R.string.unnamed) : name)
+                    + (active ? getString(R.string.active) : "") + "\n"
+                    + mac + getString(R.string.saved_time) + fmt.format(new Date(ts)));
             tv.setTextSize(13);
             tv.setPadding(0, 6, 0, 6);
             row.setOnClickListener(v -> selectRememberedDevice(mac));
@@ -397,7 +412,7 @@ public class MainActivity extends AppCompatActivity {
             del.setBackground(null);
             del.setImageTintList(android.content.res.ColorStateList.valueOf(
                     getColor(R.color.text_secondary)));
-            del.setContentDescription("移除记忆设备");
+            del.setContentDescription(getString(R.string.forget_title));
             del.setPadding((int) (12 * getResources().getDisplayMetrics().density),
                     (int) (4 * getResources().getDisplayMetrics().density),
                     (int) (12 * getResources().getDisplayMetrics().density),
@@ -410,7 +425,7 @@ public class MainActivity extends AppCompatActivity {
         }
         if (list.isEmpty()) {
             TextView tv = new TextView(this);
-            tv.setText("还没有记忆的设备：任意耳机连接一次后会自动出现在这里");
+            tv.setText(getString(R.string.empty_devices));
             tv.setTextSize(13);
             tv.setPadding(0, 6, 0, 6);
             rememberedList.addView(tv);
@@ -423,8 +438,9 @@ public class MainActivity extends AppCompatActivity {
         String active = Config.getActiveMac(this);
         if (mac.equalsIgnoreCase(active)) {
             Config.setActiveMac(this, null);
+            loadConfigIntoUi();
             renderRememberedDevices();
-            toast("已取消选择，使用全局方案");
+            toast(getString(R.string.global_profile));
             return;
         }
         Config.setActiveMac(this, mac);
@@ -436,45 +452,37 @@ public class MainActivity extends AppCompatActivity {
             quality = Config.getQualityLabel(this);
             Config.setDevicePreset(this, mac, codec, quality);
         }
-        loadingUi = true;
-        if (codec != null) {
-            Config.setCodecLabel(this, codec);
-            spCodec.setText(codec, false);
-        }
-        if (quality != null) {
-            Config.setQualityLabel(this, quality);
-        }
-        updateQualitySpinner();
-        loadingUi = false;
+        loadConfigIntoUi();
         renderRememberedDevices();
-        toast("已切换到该耳机的预设");
+        toast(getString(R.string.device_profile));
     }
 
     private void confirmRemove(String mac) {
         new MaterialAlertDialogBuilder(this)
-                .setTitle("移除记忆设备")
-                .setMessage("确定从记忆里移除 " + mac + " 吗？")
-                .setPositiveButton("移除", (d, w) -> {
+                .setTitle(getString(R.string.forget_title))
+                .setMessage(getString(R.string.forget_prompt) + mac + getString(R.string.question))
+                .setPositiveButton(getString(R.string.remove), (d, w) -> {
                     Config.removeRemembered(this, mac);
+                    loadConfigIntoUi();
                     renderRememberedDevices();
-                    toast("已移除 " + mac);
+                    toast(getString(R.string.removed) + mac);
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(getString(R.string.cancel), null)
                 .show();
     }
 
     /** 列出当前已连接的蓝牙设备（A2DP + 耳机），选一个加入记忆；读不到时回退到已配对列表。 */
     private void showConnectedDevices() {
         if (btAdapter == null) {
-            toast("设备不支持蓝牙");
+            toast(getString(R.string.no_bluetooth));
             return;
         }
-        if (!btAdapter.isEnabled()) {
-            toast("请先打开蓝牙");
+        if (hasBtPermissions() && !btAdapter.isEnabled()) {
+            toast(getString(R.string.enable_bt));
             return;
         }
         if (!hasBtPermissions()) {
-            toast("需要蓝牙权限，请允许后重试");
+            toast(getString(R.string.permission_required));
             requestBtPermissions();
             return;
         }
@@ -482,19 +490,6 @@ public class MainActivity extends AppCompatActivity {
         final Map<String, BluetoothDevice> seen = new LinkedHashMap<>();
         final boolean[] done = {false};
         final Runnable[] connectedTimeout = {null};
-        // 1) 先试 BluetoothManager 直连查询
-        try {
-            BluetoothManager bm = (BluetoothManager) getSystemService(BLUETOOTH_SERVICE);
-            if (bm != null) {
-                addDevices(bm.getConnectedDevices(BluetoothProfile.A2DP), seen, found);
-                addDevices(bm.getConnectedDevices(BluetoothProfile.HEADSET), seen, found);
-            }
-        } catch (Throwable ignored) {
-        }
-        if (!seen.isEmpty()) {
-            showConnectedDialog(found, false);
-            return;
-        }
         final Runnable finish = () -> {
             if (done[0]) return;
             done[0] = true;
@@ -511,7 +506,7 @@ public class MainActivity extends AppCompatActivity {
                 } catch (SecurityException ignored) {
                 }
                 if (found.isEmpty()) {
-                    toast("没有可记忆的设备");
+                    toast(getString(R.string.no_devices));
                     return;
                 }
                 showConnectedDialog(found, true);
@@ -558,7 +553,8 @@ public class MainActivity extends AppCompatActivity {
                                 }
                             }
                         }
-                    } catch (Throwable ignored) {
+                    } catch (SecurityException revoked) {
+                        toast(getString(R.string.permission_denied));
                     }
                     try {
                         btAdapter.closeProfileProxy(profile, proxy);
@@ -599,15 +595,15 @@ public class MainActivity extends AppCompatActivity {
         String[] labels = new String[devices.size()];
         for (int i = 0; i < devices.size(); i++) labels[i] = deviceLabel(devices.get(i));
         new MaterialAlertDialogBuilder(this)
-                .setTitle(fallback ? "已配对设备（未能读取连接状态，请确认后选择）"
-                        : "已连接的蓝牙设备")
+                .setTitle(fallback ? getString(R.string.paired)
+                        : getString(R.string.connected))
                 .setItems(labels, (d, w) -> {
                     BluetoothDevice dev = devices.get(w);
                     Config.rememberDevice(this, dev);
                     renderRememberedDevices();
-                    toast("已记忆：" + deviceLabel(dev));
+                    toast(getString(R.string.remembered) + deviceLabel(dev));
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(getString(R.string.cancel), null)
                 .show();
     }
 
@@ -618,8 +614,10 @@ public class MainActivity extends AppCompatActivity {
         if (Build.VERSION.SDK_INT >= 31) {
             perms.add(Manifest.permission.BLUETOOTH_SCAN);
             perms.add(Manifest.permission.BLUETOOTH_CONNECT);
+        } else {
+            perms.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+            perms.add(Manifest.permission.ACCESS_FINE_LOCATION);
         }
-        perms.add(Manifest.permission.ACCESS_FINE_LOCATION);
         return perms;
     }
 
@@ -640,21 +638,22 @@ public class MainActivity extends AppCompatActivity {
         if (requestCode == REQ_BT_PERMS) {
             boolean ok = grantResults.length > 0;
             for (int r : grantResults) ok = ok && r == PackageManager.PERMISSION_GRANTED;
-            toast(ok ? "蓝牙权限已授予，可以重新扫描" : "蓝牙权限被拒绝");
+            if (ok) DirectorCore.get(this).onPermissionGranted();
+            toast(ok ? getString(R.string.permission_ok) : getString(R.string.permission_denied));
         }
     }
 
     private void showDevicePicker() {
         if (btAdapter == null) {
-            toast("设备不支持蓝牙");
+            toast(getString(R.string.no_bluetooth));
             return;
         }
-        if (!btAdapter.isEnabled()) {
-            toast("请先打开蓝牙");
+        if (hasBtPermissions() && !btAdapter.isEnabled()) {
+            toast(getString(R.string.enable_bt));
             return;
         }
         if (!hasBtPermissions()) {
-            toast("需要蓝牙权限，请允许后重试");
+            toast(getString(R.string.permission_required));
             requestBtPermissions();
             return;
         }
@@ -673,25 +672,25 @@ public class MainActivity extends AppCompatActivity {
                 }
             }
         } catch (SecurityException e) {
-            toast("没有蓝牙连接权限");
+            toast(getString(R.string.connect_denied));
             return;
         }
 
         androidx.appcompat.app.AlertDialog dlg = new MaterialAlertDialogBuilder(this)
-                .setTitle("选择耳机（正在扫描…）")
-                .setNegativeButton("取消", null)
+                .setTitle(getString(R.string.scanning))
+                .setNegativeButton(getString(R.string.cancel), null)
                 .setAdapter(pickerAdapter, (d, pos) -> {
                     if (pos >= 0 && pos < pickerDevices.size()) {
                         Config.rememberDevice(this, pickerDevices.get(pos));
                         renderRememberedDevices();
-                        toast("已记忆：" + deviceLabel(pickerDevices.get(pos)));
+                        toast(getString(R.string.remembered) + deviceLabel(pickerDevices.get(pos)));
                     }
                 })
                 .create();
         dlg.setOnDismissListener(d -> {
             try {
                 btAdapter.cancelDiscovery();
-            } catch (Throwable ignored) {
+            } catch (SecurityException ignored) {
             }
             try {
                 unregisterReceiver(discoveryReceiver);
@@ -704,14 +703,14 @@ public class MainActivity extends AppCompatActivity {
                     new IntentFilter(BluetoothDevice.ACTION_FOUND),
                     ContextCompat.RECEIVER_NOT_EXPORTED);
         } catch (Throwable t) {
-            Log.w(TAG, "注册发现广播失败", t);
+            Log.w(TAG, getString(R.string.discovery_error), t);
         }
         try {
             btAdapter.startDiscovery();
         } catch (SecurityException e) {
-            toast("没有蓝牙扫描权限");
+            toast(getString(R.string.scan_denied));
         } catch (Throwable t) {
-            Log.w(TAG, "startDiscovery 失败", t);
+            Log.w(TAG, getString(R.string.scan_error), t);
         }
     }
 
@@ -720,13 +719,13 @@ public class MainActivity extends AppCompatActivity {
                 R.layout.dialog_manual_entry, null);
         EditText input = dialogView.findViewById(R.id.et_manual_mac);
         new MaterialAlertDialogBuilder(this)
-                .setTitle("手动添加设备到记忆")
-                .setMessage("默认任意设备都会自动修复；手动添加只是为了在列表里记住它。")
+                .setTitle(getString(R.string.manual_add))
+                .setMessage(getString(R.string.manual_note))
                 .setView(dialogView)
-                .setPositiveButton("确定", (d, w) -> {
+                .setPositiveButton(getString(R.string.ok), (d, w) -> {
                     String mac = Config.normalizeMac(input.getText().toString());
                     if (mac == null) {
-                        toast("地址格式不对，示例：FC:C3:3A:00:03:AC");
+                        toast(getString(R.string.mac_example));
                         return;
                     }
                     BluetoothDevice dev = null;
@@ -735,24 +734,24 @@ public class MainActivity extends AppCompatActivity {
                     } catch (Throwable ignored) {
                     }
                     if (dev == null) {
-                        toast("地址格式对，但系统无法识别该设备");
+                        toast(getString(R.string.unknown_device));
                         return;
                     }
                     Config.rememberDevice(this, dev);
                     renderRememberedDevices();
-                    toast("已记忆：" + mac);
+                    toast(getString(R.string.remembered) + mac);
                 })
-                .setNegativeButton("取消", null)
+                .setNegativeButton(getString(R.string.cancel), null)
                 .show();
     }
 
-    private static String deviceLabel(BluetoothDevice d) {
+    private String deviceLabel(BluetoothDevice d) {
         String name = null;
         try {
             name = d.getName();
-        } catch (Throwable ignored) {
+        } catch (SecurityException ignored) {
         }
-        return (name == null || name.isEmpty() ? "未命名设备" : name) + "\n" + d.getAddress();
+        return (name == null || name.isEmpty() ? getString(R.string.unnamed) : name) + "\n" + d.getAddress();
     }
 
     // ---------- 权限与状态 ----------
@@ -763,25 +762,25 @@ public class MainActivity extends AppCompatActivity {
             if (isDestroyed() || isFinishing()) return;
             if (!sn.error.isEmpty()) {
                 liveName.setText(sn.error);
-                liveCodec.setText("编码器：—");
-                liveBitrate.setText("码率：—");
-                liveSelectable.setText("可选：—");
+                liveCodec.setText(getString(R.string.no_codec));
+                liveBitrate.setText(getString(R.string.no_bitrate));
+                liveSelectable.setText(getString(R.string.no_choices));
                 return;
             }
-            liveName.setText("耳机：" + sn.name + "（" + sn.mac + "）");
-            liveCodec.setText("编码器：" + sn.codec
+            liveName.setText(getString(R.string.device_label) + sn.name + getString(R.string.open_bracket) + sn.mac + getString(R.string.close_bracket));
+            liveCodec.setText(getString(R.string.codec_label) + sn.codec
                     + (sn.rate.isEmpty() ? "" : " · " + sn.rate)
                     + (sn.bits.isEmpty() ? "" : " · " + sn.bits));
-            String bitrate = "码率：" + (sn.bitrate.isEmpty() ? "—" : sn.bitrate);
+            String bitrate = getString(R.string.bitrate_label) + (sn.bitrate.isEmpty() ? "—" : sn.bitrate);
             if (!sn.adaptive.isEmpty()) bitrate += "\n        " + sn.adaptive;
             liveBitrate.setText(bitrate);
-            liveSelectable.setText("可选：" + (sn.selectable.isEmpty() ? "—" : sn.selectable));
+            liveSelectable.setText(getString(R.string.choices_label) + (sn.selectable.isEmpty() ? "—" : sn.selectable));
         }));
     }
 
     /** 主界面状态行：自动修复总开关 + 最近一条 API 修复日志。 */
     private void refreshFixStatus() {
-        fixStatus.setText("自动修复：" + (Config.isEnabled(this) ? "开启" : "关闭")
+        fixStatus.setText(getString(R.string.auto_label) + (Config.isEnabled(this) ? getString(R.string.on) : getString(R.string.off))
                 + "\n" + DirectorCore.lastLog(this));
     }
 

@@ -69,9 +69,9 @@ public class ToolsActivity extends AppCompatActivity {
                 if (requestCode != REQ_SHIZUKU) return;
                 if (grantResult == PackageManager.PERMISSION_GRANTED) {
                     ShellExec.bind(ToolsActivity.this);
-                    toast("Shizuku 已授权");
+                    toast(getString(R.string.shizuku_granted));
                 } else {
-                    toast("Shizuku 授权被拒绝");
+                    toast(getString(R.string.shizuku_denied));
                 }
                 refreshStatus();
             };
@@ -100,8 +100,8 @@ public class ToolsActivity extends AppCompatActivity {
             if (loadingUi) return;
             Config.setUiFlowEnabled(this, isChecked);
             toast(isChecked
-                    ? "UI 兜底已开启（仅 API 修复失败时才会执行）"
-                    : "UI 兜底已关闭");
+                    ? getString(R.string.fallback_on)
+                    : getString(R.string.fallback_off));
         });
         swScreenOn.setOnCheckedChangeListener((v, isChecked) -> {
             if (loadingUi) return;
@@ -137,7 +137,7 @@ public class ToolsActivity extends AppCompatActivity {
         try {
             Shizuku.addRequestPermissionResultListener(shizukuListener);
         } catch (Throwable t) {
-            Log.w(TAG, "Shizuku listener 注册失败", t);
+            Log.w(TAG, getString(R.string.listener_error), t);
         }
 
         loadConfigIntoUi();
@@ -184,7 +184,7 @@ public class ToolsActivity extends AppCompatActivity {
 
     private void updateAdvancedVisibility() {
         // 自定义文案输入框仅在选择"自定义"协议时相关；保留展示由用户自行填写
-        boolean custom = Config.isCustom(this);
+        boolean custom = Config.isCustom(this, Config.getActiveMac(this));
         codecRowEdit.setVisibility(custom ? View.VISIBLE : View.GONE);
         codecOptionEdit.setVisibility(custom ? View.VISIBLE : View.GONE);
         qualityRowEdit.setVisibility(custom ? View.VISIBLE : View.GONE);
@@ -218,7 +218,7 @@ public class ToolsActivity extends AppCompatActivity {
             Config.setDevicePreset(this, mac, Config.CODEC_CUSTOM,
                     qualityOptionEdit.getText().toString().trim());
         }
-        toast("自定义方案已保存");
+        toast(getString(R.string.custom_saved));
     }
 
     // ---------- 环境 ----------
@@ -236,19 +236,19 @@ public class ToolsActivity extends AppCompatActivity {
         try {
             boolean ping = Shizuku.pingBinder();
             boolean granted = Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED;
-            shizuku = (ping ? "Shizuku：运行中" : "Shizuku：未运行")
-                    + "，授权：" + (granted ? "已授权" : "未授权");
+            shizuku = (ping ? getString(R.string.running) : getString(R.string.stopped))
+                    + getString(R.string.access) + (granted ? getString(R.string.granted) : getString(R.string.not_granted));
         } catch (Throwable t) {
-            shizuku = "Shizuku：不可用";
+            shizuku = getString(R.string.unavailable);
         }
         shizukuStatus.setText(shizuku);
-        a11yStatus.setText("无障碍服务：" + (isAccessibilityEnabled() ? "已启用" : "未启用"));
+        a11yStatus.setText(getString(R.string.service_label) + (isAccessibilityEnabled() ? getString(R.string.enabled) : getString(R.string.disabled)));
     }
 
     private void shizukuAction() {
         try {
             if (!Shizuku.pingBinder()) {
-                toast("Shizuku 未运行：请先用无线调试启动，或在 Shizuku App 里点启动");
+                toast(getString(R.string.start_shizuku));
                 openShizukuManager();
                 return;
             }
@@ -256,11 +256,11 @@ public class ToolsActivity extends AppCompatActivity {
                 Shizuku.requestPermission(REQ_SHIZUKU);
             } else {
                 ShellExec.bind(this);
-                toast("Shizuku 已就绪");
+                toast(getString(R.string.ready));
                 refreshStatus();
             }
         } catch (Throwable t) {
-            toast("Shizuku 请求失败：" + t.getMessage());
+            toast(getString(R.string.request_failed) + t.getMessage());
         }
     }
 
@@ -275,25 +275,25 @@ public class ToolsActivity extends AppCompatActivity {
                 if (i2 != null) {
                     startActivity(i2);
                 } else {
-                    toast("未安装 Shizuku，请先安装");
+                    toast(getString(R.string.install_shizuku));
                 }
             }
         } catch (Throwable t) {
-            toast("无法打开 Shizuku：" + t.getMessage());
+            toast(getString(R.string.open_failed) + t.getMessage());
         }
     }
 
     private void testTrigger() {
         if (!isAccessibilityEnabled()) {
-            toast("请先开启无障碍服务");
+            toast(getString(R.string.enable_service));
             return;
         }
         if (LhdcAutoService.instance == null) {
-            toast("无障碍服务实例未运行，请确认已在系统里启用");
+            toast(getString(R.string.service_inactive));
             return;
         }
         LhdcAutoService.trigger(this);
-        toast("已触发，请看下方日志");
+        toast(getString(R.string.triggered));
     }
 
     // ---------- 日志 ----------
@@ -301,20 +301,20 @@ public class ToolsActivity extends AppCompatActivity {
     private void refreshLog() {
         String h = Config.sp(this).getString(Config.KEY_LOG_HISTORY, "");
         String fix = DirectorCore.lastLog(this);
-        logView.setText(TextUtils.isEmpty(h) ? "API 修复日志: " + fix : h);
+        logView.setText(TextUtils.isEmpty(h) ? getString(R.string.api_log) + fix : h);
         logScroll.post(() -> logScroll.fullScroll(View.FOCUS_DOWN));
     }
 
     private void copyLog() {
         String h = Config.sp(this).getString(Config.KEY_LOG_HISTORY, "");
         if (h.isEmpty()) {
-            toast("日志为空");
+            toast(getString(R.string.empty_log));
             return;
         }
         android.content.ClipboardManager cm =
                 (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        cm.setPrimaryClip(android.content.ClipData.newPlainText("音质助手日志", h));
-        toast("日志已复制");
+        cm.setPrimaryClip(android.content.ClipData.newPlainText(getString(R.string.log_title), h));
+        toast(getString(R.string.copied));
     }
 
     private void clearLog() {
@@ -338,7 +338,7 @@ public class ToolsActivity extends AppCompatActivity {
             String content = new String(data, "UTF-8");
             android.content.SharedPreferences sp = Config.sp(this);
             String h = sp.getString(Config.KEY_LOG_HISTORY, "")
-                    + "===== 上次崩溃 =====\n" + content + "\n";
+                    + getString(R.string.last_crash) + content + "\n";
             sp.edit().putString(Config.KEY_LOG_HISTORY, h).apply();
             f.delete();
             refreshLog();

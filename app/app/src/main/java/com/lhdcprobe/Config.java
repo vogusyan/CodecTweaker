@@ -27,6 +27,7 @@ public final class Config {
     public static final String KEY_RESULT_TEXT = "search_result_text";
     public static final String KEY_CODEC_ROW = "codec_row_text";
     public static final String KEY_CODEC_OPTION = "codec_option_text";
+    public static final String KEY_CUSTOM_QUALITY = "custom_quality";
     public static final String KEY_QUALITY_ROW = "quality_row_text";
     public static final String KEY_TRIGGER_DELAY = "trigger_delay_ms";
     public static final String KEY_SCREEN_ON = "screen_on_required";
@@ -78,6 +79,33 @@ public final class Config {
 
     public static final String DEFAULT_CODEC = "LHDC V3/V4";
     public static final String DEFAULT_QUALITY = "偏重音频质量（900kbps）";
+
+    // Stored labels are also used by existing profiles and the original Settings UI.
+    public static String display(Context c, String label) {
+        if ("使用系统选择（默认）".equals(label)) return c.getString(R.string.system_codec);
+        if ("自定义（手动填写）".equals(label)) return c.getString(R.string.custom_codec);
+        if ("启用可选编解码器".equals(label)) return c.getString(R.string.optional_on);
+        if ("停用可选编解码器".equals(label)) return c.getString(R.string.optional_off);
+        if ("Qualcomm® aptX™ 音频".equals(label)) return c.getString(R.string.aptx);
+        if ("Qualcomm® aptX™ HD 音频".equals(label)) return c.getString(R.string.aptx_hd);
+        if ("Qualcomm® aptX™ Adaptive 音频".equals(label)) return c.getString(R.string.aptx_adaptive);
+        if ("Qualcomm® aptX™ TWS+ 音频".equals(label)) return c.getString(R.string.aptx_tws);
+        if ("偏重低延迟（256kbps）".equals(label)) return c.getString(R.string.lhdc_low);
+        if ("偏重连接质量（400kbps）".equals(label)) return c.getString(R.string.lhdc_stable);
+        if ("兼顾音频和连接质量（500/560kbps）".equals(label)) return c.getString(R.string.lhdc_medium);
+        if ("偏重音频质量（900kbps）".equals(label)) return c.getString(R.string.lhdc_best);
+        if ("尽可能提供更佳音质（自适应比特率）".equals(label)) return c.getString(R.string.adaptive_choice);
+        if ("偏重音频质量（990kbps/909kbps）".equals(label)) return c.getString(R.string.ldac_best);
+        if ("兼顾音频和连接质量（660kbps/606kbps）".equals(label)) return c.getString(R.string.ldac_medium);
+        if ("偏重连接质量（330kbps/303kbps）".equals(label)) return c.getString(R.string.ldac_stable);
+        return label;
+    }
+
+    public static String[] displayOptions(Context c, String[] keys) {
+        String[] result = new String[keys.length];
+        for (int i = 0; i < keys.length; i++) result[i] = display(c, keys[i]);
+        return result;
+    }
 
     private Config() {
     }
@@ -135,7 +163,7 @@ public final class Config {
     }
 
     public static boolean isQualityValidFor(Context c, String codec, String quality) {
-        if (TextUtils.isEmpty(quality)) return true;
+        if (TextUtils.isEmpty(quality)) return qualityOptionsFor(codec).length == 0;
         for (String s : qualityOptionsFor(codec)) {
             if (s.equals(quality)) return true;
         }
@@ -154,7 +182,7 @@ public final class Config {
     }
 
     public static String resolveResultText(Context c) {
-        return "蓝牙音频 LHDC 编解码器：播放质量";
+        return c.getString(R.string.search_result);
     }
 
     public static String resolveCodecRow(Context c) {
@@ -162,8 +190,8 @@ public final class Config {
     }
 
     public static String resolveCodecRow(Context c, String mac) {
-        if (isCustom(c, mac)) return sp(c).getString(KEY_CODEC_ROW, "蓝牙音频编解码器");
-        return "蓝牙音频编解码器";
+        if (isCustom(c, mac)) return sp(c).getString(KEY_CODEC_ROW, c.getString(R.string.settings_codec));
+        return c.getString(R.string.settings_codec);
     }
 
     public static String resolveCodecOption(Context c) {
@@ -172,7 +200,7 @@ public final class Config {
 
     public static String resolveCodecOption(Context c, String mac) {
         if (isCustom(c, mac)) return sp(c).getString(KEY_CODEC_OPTION, "");
-        return effectiveCodecLabel(c, mac);
+        return display(c, effectiveCodecLabel(c, mac));
     }
 
     public static String resolveQualityRow(Context c) {
@@ -184,7 +212,7 @@ public final class Config {
         String codec = effectiveCodecLabel(c, mac);
         String family = codecFamily(codec);
         if (family == null) return "";
-        return "蓝牙音频 " + family + " 编解码器：播放质量";
+        return c.getString(R.string.settings_prefix) + family + c.getString(R.string.settings_suffix);
     }
 
     public static String resolveQualityOption(Context c) {
@@ -192,8 +220,14 @@ public final class Config {
     }
 
     public static String resolveQualityOption(Context c, String mac) {
-        if (isCustom(c, mac)) return sp(c).getString(KEY_QUALITY_LABEL, "");
-        return effectiveQualityLabel(c, mac);
+        if (isCustom(c, mac)) return getCustomQualityOption(c);
+        String quality = effectiveQualityLabel(c, mac);
+        if ("ru".equals(c.getResources().getConfiguration().getLocales().get(0).getLanguage())) {
+            if (quality.equals(LDAC_QUALITY[3])) return c.getString(R.string.adaptive_choice);
+            java.util.regex.Matcher bitrate = java.util.regex.Pattern.compile("[0-9]{3}").matcher(quality);
+            if (bitrate.find()) return bitrate.group();
+        }
+        return quality;
     }
 
     private static String codecFamily(String codec) {
@@ -265,7 +299,7 @@ public final class Config {
     }
 
     /** 保存某耳机的预设；codec/quality 传 null 表示不修改。 */
-    public static void setDevicePreset(Context c, String mac, String codec, String quality) {
+    public static synchronized void setDevicePreset(Context c, String mac, String codec, String quality) {
         if (mac == null) return;
         List<JSONObject> list = rememberedList(c);
         for (JSONObject o : list) {
@@ -311,12 +345,12 @@ public final class Config {
         return d != null; // v8：默认任意设备，不做限制
     }
 
-    public static void rememberDevice(Context c, BluetoothDevice d) {
+    public static synchronized void rememberDevice(Context c, BluetoothDevice d) {
         if (d == null || d.getAddress() == null) return;
         String name = null;
         try {
             name = d.getName();
-        } catch (Throwable ignored) {
+        } catch (SecurityException ignored) {
         }
         List<JSONObject> list = rememberedList(c);
         long now = System.currentTimeMillis();
@@ -330,13 +364,23 @@ public final class Config {
         boolean found = false;
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i).optString("mac").equalsIgnoreCase(d.getAddress())) {
-                list.set(i, entry);
+                JSONObject saved = list.get(i);
+                try {
+                    if (name != null) saved.put("name", name);
+                    saved.put("ts", now);
+                } catch (JSONException ignored) {
+                }
+                list.remove(i);
+                list.add(0, saved);
                 found = true;
                 break;
             }
         }
         if (!found) list.add(0, entry);
-        while (list.size() > 8) list.remove(list.size() - 1);
+        while (list.size() > 8) {
+            JSONObject removed = list.remove(list.size() - 1);
+            if (removed.optString("mac").equalsIgnoreCase(getActiveMac(c))) setActiveMac(c, null);
+        }
         saveRememberedList(c, list);
     }
 
@@ -351,7 +395,8 @@ public final class Config {
         return out;
     }
 
-    public static void removeRemembered(Context c, String mac) {
+    public static synchronized void removeRemembered(Context c, String mac) {
+        if (mac.equalsIgnoreCase(getActiveMac(c))) setActiveMac(c, null);
         List<JSONObject> list = rememberedList(c);
         for (int i = 0; i < list.size(); i++) {
             if (list.get(i).optString("mac").equalsIgnoreCase(mac)) {
@@ -376,15 +421,15 @@ public final class Config {
                 .putString(KEY_CODEC_ROW, codecRow)
                 .putString(KEY_CODEC_OPTION, codecOption)
                 .putString(KEY_QUALITY_ROW, qualityRow)
-                .putString(KEY_QUALITY_LABEL, qualityOption)
+                .putString(KEY_CUSTOM_QUALITY, qualityOption)
                 .putLong(KEY_TRIGGER_DELAY, delayMs)
                 .putBoolean(KEY_SCREEN_ON, screenOn)
-                .putString(KEY_CODEC_LABEL, CODEC_CUSTOM)
                 .apply();
+        if (getActiveMac(c) == null) setCodecLabel(c, CODEC_CUSTOM);
     }
 
     public static String getCustomCodecRow(Context c) {
-        return sp(c).getString(KEY_CODEC_ROW, "蓝牙音频编解码器");
+        return sp(c).getString(KEY_CODEC_ROW, c.getString(R.string.settings_codec));
     }
 
     public static String getCustomCodecOption(Context c) {
@@ -396,18 +441,22 @@ public final class Config {
     }
 
     public static String getCustomQualityOption(Context c) {
-        return sp(c).getString(KEY_QUALITY_LABEL, "");
+        return sp(c).getString(KEY_CUSTOM_QUALITY, isCustom(c) ? sp(c).getString(KEY_QUALITY_LABEL, "") : "");
     }
 
     public static String lastLog(Context c) {
-        return sp(c).getString(KEY_LAST_LOG, "服务未运行");
+        return sp(c).getString(KEY_LAST_LOG, c.getString(R.string.service_off));
+    }
+
+    static String redactMac(String text) {
+        return text.replaceAll("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}", "[MAC]");
     }
 
     public static String normalizeMac(String raw) {
         if (raw == null) return null;
         String s = raw.trim().replace(":", "").replace("-", "").replace(" ", "")
                 .toUpperCase(Locale.US);
-        if (s.length() != 12) return null;
+        if (!s.matches("[0-9A-F]{12}")) return null;
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < 6; i++) {
             if (i > 0) sb.append(':');

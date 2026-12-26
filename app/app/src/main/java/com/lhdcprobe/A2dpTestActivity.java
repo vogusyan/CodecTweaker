@@ -91,23 +91,29 @@ public class A2dpTestActivity extends AppCompatActivity {
         findViewById(R.id.btn_cdm_list).setOnClickListener(v -> cdmList());
         findViewById(R.id.btn_direct_read).setOnClickListener(v ->
                 withProxy(() -> quiet(this::directRead)));
-        findViewById(R.id.btn_direct_write).setOnClickListener(v ->
-                withProxy(() -> quiet(this::directWrite)));
+        findViewById(R.id.btn_direct_write).setOnClickListener(v -> {
+            if (android.os.Build.VERSION.SDK_INT >= 33) withProxy(() -> quiet(this::directWrite));
+            else toast(getString(R.string.api_unavailable));
+        });
         findViewById(R.id.btn_shizuku).setOnClickListener(v -> shizukuSetup());
         findViewById(R.id.btn_shizuku_read).setOnClickListener(v ->
                 withProxy(() -> quiet(this::shizukuRead)));
-        findViewById(R.id.btn_shizuku_write).setOnClickListener(v ->
-                withProxy(() -> quiet(this::shizukuWrite)));
-        findViewById(R.id.btn_shizuku_one).setOnClickListener(v ->
-                withProxy(() -> quiet(this::shizukuOneShot)));
+        findViewById(R.id.btn_shizuku_write).setOnClickListener(v -> {
+            if (android.os.Build.VERSION.SDK_INT >= 33) withProxy(() -> quiet(this::shizukuWrite));
+            else toast(getString(R.string.api_unavailable));
+        });
+        findViewById(R.id.btn_shizuku_one).setOnClickListener(v -> {
+            if (android.os.Build.VERSION.SDK_INT >= 33) withProxy(() -> quiet(this::shizukuOneShot));
+            else toast(getString(R.string.api_unavailable));
+        });
         findViewById(R.id.btn_copy_log).setOnClickListener(v -> copyLog());
 
         try {
             Shizuku.addRequestPermissionResultListener(this::onShizukuPermissionResult);
             Shizuku.addBinderReceivedListenerSticky(() ->
-                    log("Shizuku binder 已连接（uid=" + Shizuku.getUid() + "）"));
+                    log(getString(R.string.binder_connected) + Shizuku.getUid() + getString(R.string.close_bracket)));
         } catch (Throwable t) {
-            log("Shizuku 初始化异常（不影响其它功能）: " + t);
+            log(getString(R.string.shizuku_init) + t);
         }
     }
 
@@ -125,13 +131,13 @@ public class A2dpTestActivity extends AppCompatActivity {
     }
 
     private boolean btReady() {
-        if (adapter == null || !adapter.isEnabled()) {
-            toast("请先打开蓝牙");
+        if (android.os.Build.VERSION.SDK_INT >= 31 && checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 1);
+            toast(getString(R.string.grant_bt));
             return false;
         }
-        if (checkSelfPermission(Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.BLUETOOTH_CONNECT}, 1);
-            toast("请允许蓝牙权限后重试");
+        if (adapter == null || !adapter.isEnabled()) {
+            toast(getString(R.string.enable_bt));
             return false;
         }
         return true;
@@ -140,17 +146,17 @@ public class A2dpTestActivity extends AppCompatActivity {
     private void withProxy(Runnable action) {
         if (!btReady()) return;
         if (device() == null) {
-            toast("地址格式不对");
+            toast(getString(R.string.invalid_address));
             return;
         }
         if (a2dp == null) {
-            setStatus("获取 A2DP 代理…");
+            setStatus(getString(R.string.getting_proxy));
             adapter.getProfileProxy(this, new BluetoothProfile.ServiceListener() {
                 @Override
                 public void onServiceConnected(int profile, BluetoothProfile proxy) {
                     if (profile == BluetoothProfile.A2DP) {
                         a2dp = (BluetoothA2dp) proxy;
-                        setStatus("A2DP 代理就绪");
+                        setStatus(getString(R.string.proxy_ready));
                         runBg(action);
                     }
                 }
@@ -158,7 +164,7 @@ public class A2dpTestActivity extends AppCompatActivity {
                 @Override
                 public void onServiceDisconnected(int profile) {
                     a2dp = null;
-                    setStatus("A2DP 代理断开");
+                    setStatus(getString(R.string.proxy_lost));
                 }
             }, BluetoothProfile.A2DP);
         } else {
@@ -171,7 +177,7 @@ public class A2dpTestActivity extends AppCompatActivity {
             try {
                 action.run();
             } catch (Throwable t) {
-                log("异常: " + t);
+                log(getString(R.string.exception) + t);
             }
         }).start();
     }
@@ -180,7 +186,7 @@ public class A2dpTestActivity extends AppCompatActivity {
         try {
             action.run();
         } catch (Throwable t) {
-            logChain("异常", t);
+            logChain(getString(R.string.error), t);
         }
     }
 
@@ -197,6 +203,7 @@ public class A2dpTestActivity extends AppCompatActivity {
         void run() throws Exception;
     }
 
+    @androidx.annotation.RequiresApi(28)
     private java.lang.reflect.Field findServiceField() throws Exception {
         if (mServiceField != null) return mServiceField;
         for (Field f : HiddenApiBypass.getInstanceFields(BluetoothA2dp.class)) {
@@ -206,20 +213,21 @@ public class A2dpTestActivity extends AppCompatActivity {
                 break;
             }
         }
-        if (mServiceField == null) throw new IllegalStateException("找不到 mService 字段");
+        if (mServiceField == null) throw new IllegalStateException(getString(R.string.missing_service));
         return mServiceField;
     }
 
+    @androidx.annotation.RequiresApi(28)
     private Object wrapService() throws Exception {
         if (shizukuService != null) return shizukuService;
         rawService = findServiceField().get(a2dp);
         Class<?> iface = rawService.getClass().getInterfaces()[0];
-        log("mService 接口: " + iface.getName());
+        log(getString(R.string.service_interface) + iface.getName());
         IBinder raw = ((IInterface) rawService).asBinder();
         IBinder wrapped = new ShizukuBinderWrapper(raw);
         Class<?> stub = Class.forName(iface.getName() + "$Stub");
         shizukuService = HiddenApiBypass.invoke(stub, null, "asInterface", wrapped);
-        log("Shizuku 包装完成，调用方身份 uid=" + Shizuku.getUid());
+        log(getString(R.string.shizuku_uid) + Shizuku.getUid());
         return shizukuService;
     }
 
@@ -228,6 +236,10 @@ public class A2dpTestActivity extends AppCompatActivity {
     }
 
     private void withShizuku(ThrowingCallable action) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 28) {
+            log(getString(R.string.api_unavailable));
+            return;
+        }
         Field f = findServiceField();
         Object orig = f.get(a2dp);
         f.set(a2dp, wrapService());
@@ -240,15 +252,15 @@ public class A2dpTestActivity extends AppCompatActivity {
 
     private boolean ensureShizuku() {
         if (!Shizuku.pingBinder()) {
-            log("Shizuku 未运行：请先用无线调试启动 Shizuku");
+            log(getString(R.string.start_wireless));
             return false;
         }
         if (Shizuku.isPreV11()) {
-            log("Shizuku 版本过旧");
+            log(getString(R.string.shizuku_old));
             return false;
         }
         if (Shizuku.checkSelfPermission() != PackageManager.PERMISSION_GRANTED) {
-            log("请求 Shizuku 权限…");
+            log(getString(R.string.request_shizuku));
             Shizuku.requestPermission(SHIZUKU_REQUEST_CODE);
             return false;
         }
@@ -257,7 +269,7 @@ public class A2dpTestActivity extends AppCompatActivity {
 
     private void onShizukuPermissionResult(int requestCode, int grantResult) {
         if (requestCode == SHIZUKU_REQUEST_CODE) {
-            log("Shizuku 授权结果: " + (grantResult == PackageManager.PERMISSION_GRANTED ? "已授权" : "被拒绝"));
+            log(getString(R.string.shizuku_result) + (grantResult == PackageManager.PERMISSION_GRANTED ? getString(R.string.granted) : getString(R.string.denied)));
         }
     }
 
@@ -268,72 +280,84 @@ public class A2dpTestActivity extends AppCompatActivity {
     // ---------- 直接调用 ----------
 
     private void directRead() throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 28) {
+            log(getString(R.string.api_unavailable));
+            return;
+        }
         Object status = HiddenApiBypass.invoke(BluetoothA2dp.class, a2dp, "getCodecStatus", device());
-        log("【直接读】调用成功");
-        dumpStatus(status, "直接读");
+        log(getString(R.string.direct_success));
+        dumpStatus(status, getString(R.string.direct_label));
     }
 
+    @androidx.annotation.RequiresApi(33)
     private void directWrite() throws Exception {
         BluetoothCodecConfig config = buildConfig();
         Object ok = HiddenApiBypass.invoke(BluetoothA2dp.class, a2dp,
                 "setCodecConfigPreference", device(), config);
-        log("【直接写 900】返回: " + ok);
+        log(getString(R.string.direct_result) + ok);
     }
 
     // ---------- Shizuku 调用 ----------
 
     private void shizukuRead() throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 28) {
+            log(getString(R.string.api_unavailable));
+            return;
+        }
         if (!ensureShizuku()) return;
         withShizuku(() -> {
             Object status = HiddenApiBypass.invoke(BluetoothA2dp.class, a2dp, "getCodecStatus", device());
-            log("【Shizuku 读】调用成功");
-            dumpStatus(status, "Shizuku 读");
+            log(getString(R.string.read_success));
+            dumpStatus(status, getString(R.string.shizuku_read));
             return null;
         });
     }
 
+    @androidx.annotation.RequiresApi(33)
     private void shizukuWrite() throws Exception {
         if (!ensureShizuku()) return;
         BluetoothCodecConfig config = buildConfig();
         withShizuku(() -> {
             Object ok = HiddenApiBypass.invoke(BluetoothA2dp.class, a2dp,
                     "setCodecConfigPreference", device(), config);
-            log("【Shizuku 写 900】返回: " + ok);
+            log(getString(R.string.write_result) + ok);
             return null;
         });
     }
 
+    @androidx.annotation.RequiresApi(33)
     private void shizukuOneShot() throws Exception {
         if (!ensureShizuku()) return;
         dumpCodecMethods();
         BluetoothCodecConfig config = buildConfig();
         withShizuku(() -> {
             try {
-                log("【一键】写前状态：");
-                dumpStatus(HiddenApiBypass.invoke(BluetoothA2dp.class, a2dp, "getCodecStatus", device()), "写前");
+                log(getString(R.string.before_state));
+                dumpStatus(HiddenApiBypass.invoke(BluetoothA2dp.class, a2dp, "getCodecStatus", device()), getString(R.string.before_write));
             } catch (Throwable t) {
-                logChain("【一键】写前读失败", t);
+                logChain(getString(R.string.before_error), t);
             }
             try {
                 Object ok = HiddenApiBypass.invoke(BluetoothA2dp.class, a2dp,
                         "setCodecConfigPreference", device(), config);
-                log("【一键】setCodecConfigPreference 返回: " + ok);
+                log(getString(R.string.set_result) + ok);
             } catch (Throwable t) {
-                logChain("【一键】写失败", t);
+                logChain(getString(R.string.write_error), t);
             }
             Thread.sleep(3000);
             try {
-                log("【一键】写后状态：");
-                dumpStatus(HiddenApiBypass.invoke(BluetoothA2dp.class, a2dp, "getCodecStatus", device()), "写后");
+                log(getString(R.string.after_state));
+                dumpStatus(HiddenApiBypass.invoke(BluetoothA2dp.class, a2dp, "getCodecStatus", device()), getString(R.string.after_write));
             } catch (Throwable t) {
-                logChain("【一键】写后读失败", t);
+                logChain(getString(R.string.after_error), t);
             }
             return null;
         });
     }
 
+    @androidx.annotation.RequiresApi(28)
     private void dumpCodecMethods() throws Exception {
-        StringBuilder sb = new StringBuilder("BluetoothA2dp codec 方法: ");
+        StringBuilder sb = new StringBuilder(getString(R.string.codec_methods));
         for (java.lang.reflect.Executable e : HiddenApiBypass.getDeclaredMethods(BluetoothA2dp.class)) {
             String n = e.getName().toLowerCase(Locale.US);
             if (n.contains("codec") || n.contains("optional")) {
@@ -343,13 +367,14 @@ public class A2dpTestActivity extends AppCompatActivity {
         log(sb.toString());
         Object raw = findServiceField().get(a2dp);
         Class<?> iface = raw.getClass().getInterfaces()[0];
-        StringBuilder sb2 = new StringBuilder(iface.getName() + " 方法: ");
+        StringBuilder sb2 = new StringBuilder(iface.getName() + getString(R.string.methods));
         for (java.lang.reflect.Executable e : HiddenApiBypass.getDeclaredMethods(iface)) {
             sb2.append(e.getName()).append(" ");
         }
         log(sb2.toString());
     }
 
+    @androidx.annotation.RequiresApi(33)
     private BluetoothCodecConfig buildConfig() {
         int codecType = parseInt(codecTypeEdit, 13);
         long specific1 = parseInt(specific1Edit, 7);
@@ -373,8 +398,12 @@ public class A2dpTestActivity extends AppCompatActivity {
 
     @SuppressWarnings("unchecked")
     private void dumpStatus(Object status, String tag) throws Exception {
+        if (android.os.Build.VERSION.SDK_INT < 33) {
+            log(tag + " " + String.valueOf(status));
+            return;
+        }
         if (status == null) {
-            log(tag + ": 无编码器状态（可能未连接）");
+            log(tag + getString(R.string.no_status));
             return;
         }
         Method getCfg = HiddenApiBypass.getDeclaredMethod(status.getClass(), "getCodecConfig");
@@ -393,7 +422,7 @@ public class A2dpTestActivity extends AppCompatActivity {
             for (Object o : (List<?>) list) {
                 if (o instanceof BluetoothCodecConfig) {
                     BluetoothCodecConfig c = (BluetoothCodecConfig) o;
-                    log("  可选: type=" + c.getCodecType()
+                    log(getString(R.string.available_type) + c.getCodecType()
                             + " rate=" + c.getSampleRate()
                             + " bits=" + c.getBitsPerSample()
                             + " ch=" + c.getChannelMode()
@@ -411,7 +440,7 @@ public class A2dpTestActivity extends AppCompatActivity {
         if (device == null) return;
         CompanionDeviceManager cdm = (CompanionDeviceManager) getSystemService(Context.COMPANION_DEVICE_SERVICE);
         if (cdm == null) {
-            log("设备不支持 CompanionDeviceManager");
+            log(getString(R.string.cdm_unsupported));
             return;
         }
         AssociationRequest request = new AssociationRequest.Builder()
@@ -419,47 +448,50 @@ public class A2dpTestActivity extends AppCompatActivity {
                         .setAddress(device.getAddress())
                         .build())
                 .build();
-        log("发起 CDM 关联: " + device.getAddress());
+        log(getString(R.string.cdm_start) + device.getAddress());
         try {
             cdm.associate(request, new CompanionDeviceManager.Callback() {
                 @Override
+                public void onAssociationPending(android.content.IntentSender sender) {
+                    try {
+                        startIntentSenderForResult(sender, 101, null, 0, 0, 0);
+                    } catch (android.content.IntentSender.SendIntentException e) {
+                        log(getString(R.string.cdm_error) + e);
+                    }
+                }
+
+                @Override
+                @androidx.annotation.RequiresApi(33)
                 public void onAssociationCreated(android.companion.AssociationInfo info) {
-                    log("CDM 关联成功: id=" + info.getId());
-                    setStatus("CDM 已关联，可试“直接写900”");
+                    DirectorCore.get(getApplicationContext()).observeCompanionPresence();
+                    log(getString(R.string.cdm_ok) + info.getId());
+                    setStatus(getString(R.string.cdm_retry));
                 }
 
                 @Override
                 public void onFailure(CharSequence error) {
-                    log("CDM 关联失败: " + error);
+                    log(getString(R.string.cdm_failed) + error);
                 }
             }, new Handler(Looper.getMainLooper()));
         } catch (Throwable t) {
-            log("CDM 关联异常: " + t);
+            log(getString(R.string.cdm_error) + t);
         }
     }
 
     private void cdmList() {
         CompanionDeviceManager cdm = (CompanionDeviceManager) getSystemService(Context.COMPANION_DEVICE_SERVICE);
         if (cdm == null) {
-            log("不支持 CompanionDeviceManager");
+            log(getString(R.string.no_cdm));
             return;
         }
         List<String> list = cdm.getAssociations();
-        log("当前关联数: " + list.size() + " " + list);
+        log(getString(R.string.cdm_count) + list.size() + " " + list);
     }
 
     // ---------- UI ----------
 
     private static String normalize(String raw) {
-        if (raw == null) return null;
-        String s = raw.trim().replace(":", "").replace("-", "").replace(" ", "").toUpperCase(Locale.US);
-        if (s.length() != 12) return null;
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < 6; i++) {
-            if (i > 0) sb.append(':');
-            sb.append(s, i * 2, i * 2 + 2);
-        }
-        return sb.toString();
+        return Config.normalizeMac(raw);
     }
 
     private void setStatus(final String s) {
@@ -480,12 +512,12 @@ public class A2dpTestActivity extends AppCompatActivity {
     private void copyLog() {
         String content = TextUtils.join("\n", logs);
         if (content.isEmpty()) {
-            toast("日志为空");
+            toast(getString(R.string.empty_log));
             return;
         }
         ClipboardManager cm = (ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
-        cm.setPrimaryClip(ClipData.newPlainText("LHDC Probe A2DP 日志", content));
-        toast("日志已复制");
+        cm.setPrimaryClip(ClipData.newPlainText(getString(R.string.a2dp_log), content));
+        toast(getString(R.string.copied));
     }
 
     private void toast(String s) {

@@ -5,3 +5,8 @@ local.properties
 .gradle/
 build/
 captures/
+.local/
+*.jks
+*.keystore
+*.p12
+*.idsig
